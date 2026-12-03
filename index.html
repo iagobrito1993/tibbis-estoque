@@ -200,7 +200,10 @@ const SUPABASE_KEY='sb_publishable_Yz7FsB9rbjQOlhI2cVfuFg_xwdAtaSH';
 const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
 
 const PAPEIS={admin:'Administrador',cuiaba:'Cuiabá',sp:'São Paulo',socio:'Sócio (só visualização)'};
-const DESTINOS=['Full Mercado Livre','Full Amazon (FBA)','Outro'];
+const CANAIS=['Mercado Livre','Amazon','Shopee'];
+const MODALIDADES=['Full','Agência','Flex'];
+const CONTAS=['Nexxcompany','MBS Group','Nexxglobal','Fortis Company','Tudo Mix'];
+let vistaSP='estoque',fModSP='',fCanalSP='',fContaSP='';
 let sessao=null,perfil=null,aba=null,busca='',filtroRem='rota',D={produtos:[],remessas:[],entradas:[],perfis:[],notas:[],boletos:[],anexosNota:[],vinculos:[]},modoLogin='entrar',carregando=false;
 
 // ---------- utilidades ----------
@@ -260,7 +263,7 @@ function msgErro(e){const m=(e&&(e.message||e.error_description))||'Erro inesper
   if(/exceeded the maximum allowed size|Payload too large/i.test(m))return 'A foto é grande demais. Tente outra.';
   if(/Failed to fetch|NetworkError/i.test(m))return 'Sem conexão com a internet. Tente de novo.';
   return m;}
-const NOMES_ACAO={registrar_entrada:'Registrou entrada de mercadoria',criar_remessa:'Criou remessa para SP',definir_frete:'Lançou frete da remessa',cancelar_remessa:'Cancelou remessa',confirmar_chegada:'Confirmou chegada em SP',encaminhar:'Encaminhou mercadoria',desfazer_encaminhamento:'Desfez encaminhamento',salvar_nota:'Salvou nota fiscal',entrada_por_nota:'Deu entrada por nota fiscal (XML)',marcar_boleto:'Alterou boleto',excluir_nota:'Excluiu nota',definir_papel:'Alterou acesso de usuário',salvar_whatsapp:'Alterou configuração do WhatsApp',definir_foto:'Anexou/alterou foto de produto',testar_whatsapp:'Testou WhatsApp',ativar_numero:'Ativou número WhatsApp',zerar_tudo:'Zerou o sistema'};
+const NOMES_ACAO={registrar_entrada:'Registrou entrada de mercadoria',criar_remessa:'Criou remessa para SP',definir_frete:'Lançou frete da remessa',cancelar_remessa:'Cancelou remessa',confirmar_chegada:'Confirmou chegada em SP',encaminhar:'Encaminhou mercadoria',registrar_envio:'Registrou envio do depósito SP',desfazer_envio:'Desfez envio do depósito SP',desfazer_encaminhamento:'Desfez encaminhamento',salvar_nota:'Salvou nota fiscal',entrada_por_nota:'Deu entrada por nota fiscal (XML)',marcar_boleto:'Alterou boleto',excluir_nota:'Excluiu nota',definir_papel:'Alterou acesso de usuário',salvar_whatsapp:'Alterou configuração do WhatsApp',definir_foto:'Anexou/alterou foto de produto',testar_whatsapp:'Testou WhatsApp',ativar_numero:'Ativou número WhatsApp',zerar_tudo:'Zerou o sistema'};
 function log(ev,d){try{sb.rpc('registrar_acesso',{p_evento:ev,p_detalhe:d==null?null:String(d).slice(0,300)}).then(()=>{},()=>{});}catch(e){}}
 async function rpc(fn,args){const {data,error}=await sb.rpc(fn,args);if(error)throw error;log('acao',NOMES_ACAO[fn]||fn);return data;}
 
@@ -337,7 +340,7 @@ async function carregarPerfil(){
 async function carregar(){
   if(carregando)return;carregando=true;
   try{
-    const sel='*, remessas_custo(frete,frete_unit), remessa_itens(id,produto_id,qtd_enviada,qtd_recebida, remessa_itens_custo(custo_medio_saida,frete_unit,custo_sp), encaminhamentos(id,qtd,destino,conta,envio,data,obs,criado_por,criado_em)), remessa_anexos(id,nome,caminho,tamanho,criado_por,criado_em)';
+    const sel='*, remessas_custo(frete,frete_unit), remessa_itens(id,produto_id,qtd_enviada,qtd_recebida, remessa_itens_custo(custo_medio_saida,frete_unit,custo_sp), encaminhamentos(id,qtd,destino,conta,envio,envio_id,data,obs,criado_por,criado_em)), remessa_anexos(id,nome,caminho,tamanho,criado_por,criado_em)';
     const reqs=[sb.from('produtos').select('id,nome,sku,foto_url,produtos_custo(qtd_cuiaba,custo_medio)').order('nome'),
       sb.from('remessas').select(sel).order('id',{ascending:false}).limit(400),
       sb.from('perfis').select('*').order('nome')];
@@ -352,6 +355,8 @@ async function carregar(){
     const e=r.find(x=>x.error);if(e)throw e.error;
     D.produtos=r[0].data;D.remessas=r[1].data;D.perfis=ehAdmin()?r[2].data:(r[2].data||[]).filter(p=>!NOME_OCULTO.includes(p.user_id)||p.user_id===sessao.user.id);D.entradas=r[3]?r[3].data:[];D.notas=r[4]?r[4].data:[];D.boletos=r[5]?r[5].data:[];D.anexosNota=r[6]?r[6].data:[];D.vinculos=r[7]?r[7].data:[];
     if(pa){const x=await pa;D.acessos=x.data||[];}
+    const ev=await sb.from('envios_sp').select('*, envio_anexos(id,nome,caminho,tamanho,criado_por,criado_em), encaminhamentos(id,qtd,item_id)').order('id',{ascending:false}).limit(2000);
+    D.envios=ev.error?[]:(ev.data||[]);D.enviosOk=!ev.error;
   }catch(e){console.error(e);toast('Não foi possível atualizar os dados.');}
   carregando=false;render();
 }
@@ -422,22 +427,166 @@ function cardRemessa(r){
     <div class="dir"><div class="n">${un(env)} un.</div><button class="small">Abrir</button></div></div>`;
 }
 
-function abaSP(){
-  const m={};
-  D.remessas.forEach(r=>itensRem(r).forEach(i=>{
-    const k=i.produto_id;m[k]=m[k]||{pid:k,dep:0,cam:0,custoTot:0};
+// ---------- Estoque SP: estoque, envios e movimentações ----------
+function idxItens(){const m={};D.remessas.forEach(r=>(r.remessa_itens||[]).forEach(i=>m[i.id]={pid:i.produto_id,rid:r.id}));return m;}
+function estoqueSP(){const m={};
+  D.remessas.forEach(r=>itensRem(r).forEach(i=>{const k=i.produto_id;m[k]=m[k]||{pid:k,dep:0,cam:0,custoTot:0};
     if(r.status==='em_rota')m[k].cam+=i.qtd_enviada;
-    if(r.status==='recebida'&&i.disp>0){m[k].dep+=i.disp;if(i.custo)m[k].custoTot+=i.disp*i.custo.custo_sp;}
-  }));
+    if(r.status==='recebida'&&i.disp>0){m[k].dep+=i.disp;if(i.custo)m[k].custoTot+=i.disp*i.custo.custo_sp;}}));return m;}
+function itensEnvio(e,ix){ix=ix||idxItens();const m={};(e.encaminhamentos||[]).forEach(x=>{const k=ix[x.item_id]?ix[x.item_id].pid:0;m[k]=(m[k]||0)+x.qtd;});
+  return Object.entries(m).map(([pid,q])=>({pid:+pid,qtd:q,p:produto(+pid)})).sort((a,b)=>a.p.nome.localeCompare(b.p.nome));}
+function totEnvio(e){return (e.encaminhamentos||[]).reduce((s,x)=>s+x.qtd,0);}
+function destEnvio(e){return e.modalidade+' '+e.canal;}
+function badgeMod(m){const c={Full:'color:#1d4ed8;background:#dbeafe','Agência':'color:#7c2d12;background:#ffedd5',Flex:'color:#15803d;background:#dcfce7'}[m]||'color:#6b6862;background:#eceae4';return `<span class="badge" style="${c}">${esc(m)}</span>`;}
+function filtraEnvios(){return (D.envios||[]).filter(e=>(!fModSP||e.modalidade===fModSP)&&(!fCanalSP||e.canal===fCanalSP)&&(!fContaSP||e.conta===fContaSP));}
+function selFiltro(id,v,ops,todos){return `<select id="${id}" style="width:auto">${`<option value="">${todos}</option>`+ops.map(o=>`<option ${o===v?'selected':''}>${esc(o)}</option>`).join('')}</select>`;}
+
+function abaSP(){
+  const botoes=podeSP()?'<button class="primary" data-act="novoenvio">+ Novo envio</button>':'';
+  const chips=`<div class="chips" style="margin-bottom:10px">${[['estoque','Estoque'],['envios','Envios ('+(D.envios||[]).length+')'],['mov','Movimentações']].map(([k,l])=>`<button class="${vistaSP===k?'on':''}" data-vsp="${k}">${l}</button>`).join('')}</div>`;
+  const aviso=D.enviosOk===false?'<div class="warn">Os envios ainda não foram ativados no banco de dados.</div>':'';
+  if(vistaSP==='envios')return barraBusca('Buscar envio, nº, conta ou produto…',botoes)+chips+aviso+abaEnviosSP();
+  if(vistaSP==='mov')return barraBusca('Buscar produto, remessa ou destino…',botoes)+chips+aviso+abaMovSP();
+  const m=estoqueSP();
   const lst=Object.values(m).filter(x=>x.dep>0||x.cam>0).map(x=>({...x,p:produto(x.pid)})).filter(x=>bate(x.p.nome,x.p.sku)).sort((a,b)=>a.p.nome.localeCompare(b.p.nome));
   const td=lst.reduce((s,x)=>s+x.dep,0),tc=lst.reduce((s,x)=>s+x.cam,0),tv=lst.reduce((s,x)=>s+x.custoTot,0);
-  return barraBusca('Buscar produto ou SKU…')+`<div class="resumo"><div class="kpi"><div class="n">${un(td)}</div><div class="l">Unidades no depósito SP</div></div>
+  return barraBusca('Buscar produto ou SKU…',botoes)+chips+aviso+`<div class="resumo"><div class="kpi"><div class="n">${un(td)}</div><div class="l">Unidades no depósito SP</div></div>
    <div class="kpi"><div class="n">${un(tc)}</div><div class="l">Unidades a caminho</div></div>
    ${verCusto()?`<div class="kpi"><div class="n">${brl(tv)}</div><div class="l">Valor no depósito (custo SP)</div></div>`:''}</div>
   <div class="lista">${lst.length?lst.map(x=>`<div class="card click" data-prod="${x.pid}"><div class="pinfo">${foto(x.p)}<div><div class="t">${esc(x.p.nome)}</div>
     <div class="meta">${x.p.sku?'SKU/EAN '+esc(x.p.sku):''}${x.cam?(x.p.sku?' · ':'')+'<b>'+un(x.cam)+'</b> un. a caminho':''}${verCusto()&&x.dep?' · Custo SP médio <b>'+brl(x.custoTot/x.dep,4)+'</b>':''}</div>${x.p.foto_url?'':'<div class="semfoto">Sem foto</div>'}</div></div>
     <div class="dir"><div class="n">${un(x.dep)} un.</div><div class="meta">no depósito</div></div></div>`).join('')
     :'<div class="vazio">Nenhuma mercadoria em SP ou a caminho.</div>'}</div>`;
+}
+
+function abaEnviosSP(){
+  const ix=idxItens();
+  const base=filtraEnvios();
+  const lst=base.filter(e=>bate('#'+e.id,e.numero,e.conta,e.canal,e.modalidade,e.obs,...itensEnvio(e,ix).map(x=>x.p.nome+' '+(x.p.sku||''))));
+  const porMod=MODALIDADES.map(m=>[m,base.filter(e=>e.modalidade===m).reduce((s,e)=>s+totEnvio(e),0)]);
+  const semComp=base.filter(e=>!(e.envio_anexos||[]).length).length;
+  return `<div class="barra" style="gap:6px;flex-wrap:wrap">${selFiltro('f_mod',fModSP,MODALIDADES,'Todas as modalidades')}${selFiltro('f_canal',fCanalSP,CANAIS,'Todos os canais')}${selFiltro('f_conta',fContaSP,CONTAS,'Todas as contas')}</div>
+  <div class="resumo">${porMod.map(([m,q])=>`<div class="kpi"><div class="n">${un(q)}</div><div class="l">Unidades — ${m}</div></div>`).join('')}
+   <div class="kpi"><div class="n">${un(semComp)}</div><div class="l">Envios sem comprovante</div></div></div>
+  <div class="lista">${lst.length?lst.map(e=>{const its=itensEnvio(e,ix),c=(e.envio_anexos||[]).length;
+    return `<div class="card click" data-env="${e.id}"><div><div class="t">Envio #${e.id} ${badgeMod(e.modalidade)} ${esc(e.canal)} · ${esc(e.conta)}</div>
+    <div class="meta">${fd(e.data)}${e.numero?' · nº '+esc(e.numero):''} · ${its.length} produto(s)${nomeDe(e.criado_por)?' · '+esc(nomeDe(e.criado_por)):''}</div>
+    <div class="meta">${esc(its.slice(0,3).map(x=>x.qtd+'× '+x.p.nome).join(' · '))}${its.length>3?' …':''}</div>
+    ${c?`<div class="ok">📎 ${c} comprovante(s)</div>`:'<div class="warn">⚠ Sem comprovante</div>'}</div>
+    <div class="dir"><div class="n">${un(totEnvio(e))} un.</div><button class="small">Abrir</button></div></div>`;}).join('')
+    :'<div class="vazio">Nenhum envio encontrado.</div>'}</div>`;
+}
+
+function movimentosSP(pidFiltro){
+  const ix=idxItens(),ev=[];
+  D.remessas.forEach(r=>{if(r.status==='cancelada')return;
+    const its=(r.remessa_itens||[]).filter(i=>!pidFiltro||i.produto_id===pidFiltro);if(!its.length)return;
+    if(r.status==='recebida')ev.push({tipo:'ent',data:r.data_chegada||r.data_saida,ord:'2',id:r.id,rem:r.id,txt:'Chegada da remessa #'+r.id+' (Carvalima)',qtd:its.reduce((s,i)=>s+(i.qtd_recebida||0),0),its:its.map(i=>({p:produto(i.produto_id),qtd:i.qtd_recebida||0}))});
+    else ev.push({tipo:'rota',data:r.data_saida,ord:'1',id:r.id,rem:r.id,txt:'Remessa #'+r.id+' saiu de Cuiabá (a caminho)',qtd:its.reduce((s,i)=>s+i.qtd_enviada,0),its:its.map(i=>({p:produto(i.produto_id),qtd:i.qtd_enviada}))});
+    its.forEach(i=>(i.encaminhamentos||[]).forEach(e=>{if(e.envio_id)return;ev.push({tipo:'sai',data:e.data,ord:'3',id:'e'+e.id,rem:r.id,txt:'Saída: '+e.destino+(e.conta?' · '+e.conta:'')+(e.envio?' · nº '+e.envio:''),qtd:e.qtd,its:[{p:produto(i.produto_id),qtd:e.qtd}]});}));});
+  (D.envios||[]).forEach(e=>{let its=itensEnvio(e,ix);if(pidFiltro)its=its.filter(x=>x.pid===pidFiltro);if(!its.length)return;
+    ev.push({tipo:'sai',data:e.data,ord:'3',id:'v'+e.id,env:e.id,txt:'Envio #'+e.id+': '+destEnvio(e)+' · '+e.conta+(e.numero?' · nº '+e.numero:''),qtd:its.reduce((s,x)=>s+x.qtd,0),its,comp:(e.envio_anexos||[]).length,mod:e.modalidade});});
+  return ev.sort((a,b)=>String(b.data).localeCompare(String(a.data))||b.ord.localeCompare(a.ord));
+}
+function abaMovSP(){
+  const ev=movimentosSP().filter(x=>bate(x.txt,...x.its.map(i=>i.p.nome+' '+(i.p.sku||''))));
+  const ent=ev.filter(x=>x.tipo==='ent').reduce((s,x)=>s+x.qtd,0),sai=ev.filter(x=>x.tipo==='sai').reduce((s,x)=>s+x.qtd,0);
+  return `<div class="resumo"><div class="kpi"><div class="n">${un(ent)}</div><div class="l">Entradas em SP</div></div><div class="kpi"><div class="n">${un(sai)}</div><div class="l">Saídas de SP</div></div></div>
+  <div class="lista">${ev.length?ev.slice(0,300).map(x=>`<div class="card click" ${x.env?`data-env="${x.env}"`:`data-rem="${x.rem}"`}><div><div class="t">${x.tipo==='ent'?'⬇️ ':x.tipo==='sai'?'⬆️ ':'🚚 '}${esc(x.txt)} ${x.mod?badgeMod(x.mod):''}</div>
+    <div class="meta">${fd(x.data)} · ${esc(x.its.slice(0,4).map(i=>i.qtd+'× '+i.p.nome).join(' · '))}${x.its.length>4?' … (+'+(x.its.length-4)+')':''}</div>
+    ${x.env?(x.comp?`<div class="ok">📎 comprovante anexado</div>`:'<div class="warn">⚠ Sem comprovante</div>'):''}</div>
+    <div class="dir"><div class="n" style="color:${x.tipo==='ent'?'#15803d':x.tipo==='sai'?'#b91c1c':'#1d4ed8'}">${x.tipo==='ent'?'+':x.tipo==='sai'?'−':''}${un(x.qtd)} un.</div></div></div>`).join('')
+    :'<div class="vazio">Nenhuma movimentação encontrada.</div>'}</div>`;
+}
+
+function modalNovoEnvio(pre,voltar){
+  if(D.enviosOk===false){toast('Os envios ainda não foram ativados no banco de dados.');return;}
+  pre=pre||{};const m=estoqueSP();
+  const lst=Object.values(m).filter(x=>x.dep>0).map(x=>({...x,p:produto(x.pid)})).sort((a,b)=>(b.pid in pre)-(a.pid in pre)||a.p.nome.localeCompare(b.p.nome));
+  const ult=lerPref('tibiis_envio','{}');let u={};try{u=JSON.parse(ult);}catch(e){}
+  abrir(`<h2>Novo envio do depósito SP</h2><div class="sub">Escolha para onde vai, informe a quantidade de cada produto e anexe o comprovante.</div>
+  <div class="duas"><div class="campo"><label>Modalidade</label><select id="v_mod">${MODALIDADES.map(x=>`<option ${x===(u.mod||'Full')?'selected':''}>${x}</option>`).join('')}</select></div>
+  <div class="campo"><label>Canal</label><select id="v_canal">${CANAIS.map(x=>`<option ${x===u.canal?'selected':''}>${x}</option>`).join('')}</select></div></div>
+  <div class="duas"><div class="campo"><label>Conta</label><select id="v_conta">${CONTAS.map(x=>`<option ${x===u.conta?'selected':''}>${x}</option>`).join('')}</select></div>
+  <div class="campo"><label>Data</label><input id="v_data" type="date" value="${hoje()}"></div></div>
+  <div class="duas"><div class="campo"><label>Nº do envio / agendamento / coleta</label><input id="v_num"></div>
+  <div class="campo"><label>Observação</label><input id="v_obs"></div></div>
+  <div class="campo"><label>Produtos (${lst.length} com saldo em SP)</label><input id="v_busca" type="search" placeholder="Filtrar por nome ou SKU/EAN…"></div>
+  <div class="tab" style="max-height:340px;overflow:auto">${lst.length?lst.map(x=>`<div class="lin" data-vl="${esc((x.p.nome+' '+(x.p.sku||'')).toLowerCase())}"><div class="pinfo">${foto(x.p,1)}<div>${esc(x.p.nome)}<div class="meta">${x.p.sku?esc(x.p.sku)+' · ':''}<b>${un(x.dep)}</b> no depósito</div></div></div>
+    <input data-vq="${x.pid}" data-max="${x.dep}" inputmode="numeric" placeholder="0" value="${pre[x.pid]||''}"></div>`).join(''):'<div class="lin">Nenhum produto com saldo no depósito SP.</div>'}</div>
+  <div class="total" id="v_tot"></div>
+  <div class="campo" style="margin-top:8px"><label>Comprovante do envio (PDF ou foto)</label><input id="v_arq" type="file" accept="application/pdf,image/*" multiple></div>
+  <div class="erro"></div><div class="rodape"><button id="cx">${voltar?'Voltar':'Cancelar'}</button><button class="primary" id="ok">Registrar envio</button></div>`,true);
+  const tot=()=>{let q=0,n=0;$('modal').querySelectorAll('[data-vq]').forEach(i=>{const v=num(i.value);if(v){q+=v;n++;}});$('v_tot').innerHTML=n?`<b>${un(q)}</b> un. em ${n} produto(s)`:'';};tot();
+  $('modal').querySelectorAll('[data-vq]').forEach(i=>i.oninput=tot);
+  $('v_busca').oninput=()=>{const q=$('v_busca').value.trim().toLowerCase();$('modal').querySelectorAll('[data-vl]').forEach(l=>l.classList.toggle('hidden',!!q&&!l.dataset.vl.includes(q)));};
+  $('cx').onclick=()=>voltar?voltar():fechar();
+  $('ok').onclick=()=>{const er=$('modal').querySelector('.erro');er.textContent='';
+    const itens=[];let ruim='';$('modal').querySelectorAll('[data-vq]').forEach(i=>{const v=num(i.value);if(!v)return;if(v>+i.dataset.max)ruim=produto(+i.dataset.vq).nome+' tem só '+i.dataset.max+' un. no depósito.';itens.push({produto_id:+i.dataset.vq,qtd:v});});
+    if(ruim){er.textContent=ruim;return;}if(!itens.length){er.textContent='Informe a quantidade de pelo menos um produto.';return;}
+    const arqs=[...$('v_arq').files];
+    rodar($('ok'),async()=>{const mod=$('v_mod').value,canal=$('v_canal').value,conta=$('v_conta').value;
+      const id=await rpc('registrar_envio',{p_canal:canal,p_modalidade:mod,p_conta:conta,p_numero:val('v_num'),p_data:val('v_data')||hoje(),p_obs:val('v_obs'),p_itens:itens});
+      gravarPref('tibiis_envio',JSON.stringify({mod,canal,conta}));
+      let falha='';for(const f of arqs){try{await enviarComprovante(id,f);}catch(e){falha=msgErro(e);}}
+      toast(falha?'Envio registrado, mas o comprovante não subiu: '+falha:'Envio #'+id+' registrado.');
+      vistaSP='envios';aba='sp';await carregar();modalEnvio(id);});};
+}
+
+async function enviarComprovante(eid,f){
+  if(f.size>20*1024*1024)throw new Error('O arquivo '+f.name+' passa de 20 MB.');
+  let arq=f;if(/^image\//.test(f.type)&&f.size>1.5*1024*1024){try{arq=await reduzirImagem(f,1800);}catch(e){arq=f;}}
+  const ext=arq!==f?'jpg':((f.name.match(/\.([a-z0-9]{1,5})$/i)||[])[1]||'pdf').toLowerCase();
+  const caminho='e'+eid+'/'+Date.now()+'-'+Math.random().toString(36).slice(2,7)+'.'+ext;
+  const {error}=await sb.storage.from('comprovantes').upload(caminho,arq,{contentType:arq.type||f.type||'application/pdf',upsert:false});
+  if(error)throw error;
+  const {error:e2}=await sb.from('envio_anexos').insert({envio_id:eid,nome:f.name.slice(0,150),caminho,tamanho:arq.size||f.size});
+  if(e2){sb.storage.from('comprovantes').remove([caminho]).then(()=>{},()=>{});throw e2;}
+  log('acao','Anexou comprovante no envio #'+eid+': '+f.name);
+}
+async function abrirComprovante(e,aid){const x=(e.envio_anexos||[]).find(a=>a.id===aid);if(!x)return;
+  const w=window.open('','_blank');
+  const {data,error}=await sb.storage.from('comprovantes').createSignedUrl(x.caminho,3600);
+  if(error||!data){if(w)w.close();toast('Não foi possível abrir o arquivo.');return;}
+  if(w)w.location.href=data.signedUrl;else location.href=data.signedUrl;
+  log('abriu','Comprovante do envio #'+e.id+': '+x.nome);
+}
+
+function modalEnvio(id){log('abriu','Envio #'+id);
+  const e=(D.envios||[]).find(x=>x.id===id);if(!e)return;
+  const its=itensEnvio(e),an=(e.envio_anexos||[]).slice().sort((a,b)=>a.id-b.id),pode=podeSP();
+  abrir(`<h2>Envio #${e.id} ${badgeMod(e.modalidade)}</h2>
+  <div class="sub"><b>${esc(destEnvio(e))}</b> · conta <b>${esc(e.conta)}</b> · ${fd(e.data)}${e.numero?' · nº '+esc(e.numero):''}${nomeDe(e.criado_por)?' · por '+esc(nomeDe(e.criado_por)):''}${e.obs?'<br>Obs.: '+esc(e.obs):''}</div>
+  <div class="item"><b>📎 Comprovante do envio</b>
+  ${an.length?an.map(x=>`<div class="enc"><span>📄 ${esc(x.nome)} · ${fts(x.criado_em)}${nomeDe(x.criado_por)?' · '+esc(nomeDe(x.criado_por)):''}</span><span><button class="small" data-cpa="${x.id}">Abrir</button>${pode?` <button class="small" data-cpd="${x.id}">Remover</button>`:''}</span></div>`).join(''):'<div class="warn">Nenhum comprovante anexado ainda.</div>'}
+  ${pode?`<input type="file" id="cp_arq" accept="application/pdf,image/*" multiple hidden><div style="margin-top:8px"><button class="small primary" id="cp_add">📎 Anexar comprovante</button> <span class="meta">PDF ou foto, até 20 MB</span></div>`:''}</div>
+  <div class="scroll"><table class="planilha"><tr><th>Produto</th><th>SKU/EAN</th><th class="n">Qtd</th></tr>${its.map(x=>`<tr><td>${esc(x.p.nome)}</td><td>${esc(x.p.sku||'')}</td><td class="n">${un(x.qtd)}</td></tr>`).join('')}
+  <tr><td><b>Total</b></td><td></td><td class="n"><b>${un(totEnvio(e))}</b></td></tr></table></div>
+  <div class="erro"></div><div class="rodape">${pode?'<button class="danger" id="desf">Desfazer envio</button>':''}<button id="imp">Imprimir</button><button id="cx">Fechar</button></div>`,true);
+  $('cx').onclick=fechar;
+  $('imp').onclick=()=>imprimirLista('Envio #'+e.id+' — '+destEnvio(e)+' · '+e.conta,fd(e.data)+(e.numero?' · nº '+e.numero:''),its.map(x=>({p:x.p,qtd:x.qtd})));
+  $('modal').querySelectorAll('[data-cpa]').forEach(b=>b.onclick=()=>abrirComprovante(e,+b.dataset.cpa));
+  $('modal').querySelectorAll('[data-cpd]').forEach(b=>b.onclick=()=>{const x=an.find(a=>a.id===+b.dataset.cpd);
+    confirmar('Remover o comprovante?','O arquivo "'+x.nome+'" será apagado do envio #'+e.id+'.','Remover',async()=>{
+      const {data,error}=await sb.from('envio_anexos').delete().eq('id',x.id).select('id');if(error)throw error;if(!data||!data.length)throw new Error('Você não tem permissão para remover.');
+      sb.storage.from('comprovantes').remove([x.caminho]).then(()=>{},()=>{});log('acao','Removeu comprovante do envio #'+e.id);toast('Comprovante removido.');await carregar();setTimeout(()=>modalEnvio(e.id),0);});});
+  if($('cp_add')){$('cp_add').onclick=()=>$('cp_arq').click();
+    $('cp_arq').onchange=()=>{const fs=[...$('cp_arq').files];if(!fs.length)return;const b=$('cp_add');b.textContent='Enviando…';
+      rodar(b,async()=>{try{for(const f of fs)await enviarComprovante(e.id,f);}catch(err){b.textContent='📎 Anexar comprovante';$('cp_arq').value='';throw err;}
+        toast('Comprovante anexado.');await carregar();modalEnvio(e.id);});};}
+  if($('desf'))$('desf').onclick=()=>confirmar('Desfazer o envio #'+e.id+'?','As '+un(totEnvio(e))+' unidades voltam para o saldo do depósito SP e os comprovantes são apagados.','Desfazer envio',async()=>{
+    const cams=an.map(x=>x.caminho);await rpc('desfazer_envio',{p_id:e.id});if(cams.length)sb.storage.from('comprovantes').remove(cams).then(()=>{},()=>{});toast('Envio desfeito.');await carregar();});
+}
+
+function imprimirLista(titulo,sub,linhas){
+  const w=window.open('','_blank');if(!w){toast('Permita pop-ups para imprimir.');return;}
+  const tot=linhas.reduce((s,l)=>s+l.qtd,0);
+  w.document.write(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>${esc(titulo)}</title><style>body{font-family:Arial,sans-serif;font-size:13px;margin:24px;color:#111}h1{font-size:18px;margin:0 0 4px}.s{color:#555;margin-bottom:14px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #bbb;padding:6px 8px;text-align:left}th{background:#f2f2f2}td.n,th.n{text-align:right}.ass{margin-top:40px;display:flex;gap:40px}.ass div{flex:1;border-top:1px solid #333;padding-top:4px;text-align:center}</style></head><body>
+  <h1>${esc(titulo)}</h1><div class="s">${esc(sub)} · Tibii's</div>
+  <table><tr><th>#</th><th>Produto</th><th>SKU/EAN</th><th class="n">Qtd</th><th>Conferido</th></tr>${linhas.map((l,i)=>`<tr><td>${i+1}</td><td>${esc(l.p.nome)}</td><td>${esc(l.p.sku||'')}</td><td class="n">${un(l.qtd)}</td><td></td></tr>`).join('')}
+  <tr><th></th><th>Total</th><th></th><th class="n">${un(tot)}</th><th></th></tr></table>
+  <div class="ass"><div>Separado por</div><div>Conferido por</div></div><script>window.onload=()=>window.print()<\/script></body></html>`);
+  w.document.close();
 }
 
 function abaEntradas(){
@@ -976,8 +1125,10 @@ function modalProduto(pid){
    ${verCusto()&&c?`<div class="kpi"><div class="n">${brl(c.custo_medio,2)}</div><div class="l">Custo médio</div></div>`:''}</div>
   ${verCusto()&&ents.length?`<h3>Últimas entradas</h3><div class="scroll"><table class="planilha"><tr><th>Data</th><th>NF</th><th class="n">Qtd</th><th class="n">Custo unit.</th></tr>${ents.map(e=>`<tr><td>${fd(e.data)}</td><td>${esc(e.nf||'')}</td><td class="n">${un(e.qtd)}</td><td class="n">${brl(e.custo_unit,4)}</td></tr>`).join('')}</table></div>`:''}
   ${rems.length?`<h3>Remessas</h3><div class="scroll"><table class="planilha"><tr><th>Remessa</th><th>Saída</th><th>Situação</th><th class="n">Enviado</th><th class="n">No depósito</th></tr>${rems.slice(0,10).map(({r,i})=>`<tr><td>#${r.id}</td><td>${fd(r.data_saida)}</td><td>${r.status==='em_rota'?'Em rota':'Chegou '+fd(r.data_chegada)}</td><td class="n">${un(i.qtd_enviada)}</td><td class="n">${un(i.disp)}</td></tr>`).join('')}</table></div>`:''}
-  <div class="erro"></div><div class="rodape"><button id="cx">Fechar</button></div>`);
+  ${(()=>{const mv=movimentosSP(pid);return mv.length?`<h3>Movimentações em SP</h3><div class="scroll"><table class="planilha"><tr><th>Data</th><th>Movimento</th><th class="n">Qtd</th></tr>${mv.slice(0,30).map(x=>`<tr><td>${fd(x.data)}</td><td>${esc(x.txt)}</td><td class="n" style="color:${x.tipo==='ent'?'#15803d':x.tipo==='sai'?'#b91c1c':'#1d4ed8'}">${x.tipo==='ent'?'+':x.tipo==='sai'?'−':''}${un(x.qtd)}</td></tr>`).join('')}</table></div>`:'';})()}
+  <div class="erro"></div><div class="rodape">${podeSP()&&dep>0?`<button class="primary" id="pf_env">Enviar do depósito SP</button>`:''}<button id="cx">Fechar</button></div>`);
   $('cx').onclick=fechar;
+  if($('pf_env'))$('pf_env').onclick=()=>modalNovoEnvio({[pid]:dep},()=>modalProduto(pid));
   if($('pf_etq'))$('pf_etq').onclick=()=>{const fk=lerPref('tibiis_etq','t5030');abrir(`<h2>Etiquetas — ${esc(p.nome)}</h2><div class="sub">Código ${esc(codigoEtiqueta(p))}</div>
     <div class="duas"><div class="campo"><label>Quantidade</label><input id="pe_q" inputmode="numeric" value="1"></div>
     <div class="campo"><label>Tamanho</label><select id="pe_f">${Object.entries(FORMATOS).map(([k,f])=>`<option value="${k}" ${k===fk?'selected':''}>${f.nome}</option>`).join('')}</select></div></div>
@@ -1112,11 +1263,11 @@ function modalDetalhe(id){log('abriu','Remessa #'+id);
   const it=itensRem(r),c=um(r.remessas_custo);
   const linhas=it.map(i=>{const p=produto(i.produto_id);
     const custo=i.custo&&verCusto()?`<div class="meta">Custo Cuiabá ${brl(i.custo.custo_medio_saida,4)} + frete ${brl(i.custo.frete_unit,4)} = <b>custo SP ${brl(i.custo.custo_sp,4)}</b></div>`:'';
-    const encs=(i.encaminhamentos||[]).slice().sort((a,b)=>a.id-b.id).map(e=>`<div class="enc"><span>→ <b>${un(e.qtd)}</b> un. ${esc(e.destino)}${e.conta?' ('+esc(e.conta)+')':''}${e.envio?' · envio '+esc(e.envio):''} · ${fd(e.data)}${nomeDe(e.criado_por)?' · '+esc(nomeDe(e.criado_por)):''}${e.obs?' · '+esc(e.obs):''}</span>${podeSP()?`<button class="small" data-desf="${e.id}" data-r="${r.id}">Desfazer</button>`:''}</div>`).join('');
+    const encs=(i.encaminhamentos||[]).slice().sort((a,b)=>a.id-b.id).map(e=>`<div class="enc"><span>→ <b>${un(e.qtd)}</b> un. ${esc(e.destino)}${e.conta?' ('+esc(e.conta)+')':''}${e.envio?' · nº '+esc(e.envio):''} · ${fd(e.data)}${nomeDe(e.criado_por)?' · '+esc(nomeDe(e.criado_por)):''}${e.obs?' · '+esc(e.obs):''}</span>${e.envio_id?`<button class="small" data-venv="${e.envio_id}">Envio #${e.envio_id}</button>`:podeSP()?`<button class="small" data-desf="${e.id}" data-r="${r.id}">Desfazer</button>`:''}</div>`).join('');
     return `<div class="item"><div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><div class="pinfo" style="align-items:flex-start"><span data-zoom="${esc(p.foto_url||'')}" style="cursor:${p.foto_url?'zoom-in':'default'}">${foto(p,1)}</span><div><b>${esc(p.nome)}</b>${p.sku?' <span class="meta">'+esc(p.sku)+'</span>':''}
       <div class="meta">Enviado <b>${un(i.qtd_enviada)}</b>${r.status==='recebida'?` · Recebido <b>${un(i.qtd_recebida)}</b> · Encaminhado ${un(i.enc)} · <b>No depósito ${un(i.disp)}</b>`:''}</div>
       ${r.status==='recebida'&&i.qtd_recebida!==i.qtd_enviada?`<div class="warn">⚠ Divergência: ${un(i.qtd_enviada-i.qtd_recebida)} un.</div>`:''}${custo}</div></div>
-      ${r.status==='recebida'&&i.disp>0&&podeSP()?`<button class="small primary" data-encam="${i.id}" data-r="${r.id}">Encaminhar</button>`:''}</div>${encs}</div>`;}).join('');
+      ${r.status==='recebida'&&i.disp>0&&podeSP()?`<button class="small primary" data-encam="${i.produto_id}" data-q="${i.disp}" data-r="${r.id}">Enviar</button>`:''}</div>${encs}</div>`;}).join('');
   const env=it.reduce((s,i)=>s+i.qtd_enviada,0);
   abrir(`<h2>Remessa #${r.id} ${badgeRem(r.status)}</h2>
   <div class="sub">Saída ${fd(r.data_saida)} pela Carvalima${r.cte?' · CT-e '+esc(r.cte):''}${r.volumes?' · '+un(r.volumes)+' volume(s)':''} · ${un(env)} un.${nomeDe(r.criado_por)?' · por '+esc(nomeDe(r.criado_por)):''}
@@ -1126,6 +1277,7 @@ function modalDetalhe(id){log('abriu','Remessa #'+id);
   ${r.status!=='cancelada'&&podeCusto()&&(!c||!Number(c.frete))?`<div class="warn" style="display:flex;justify-content:space-between;align-items:center;gap:8px">Frete da Carvalima ainda não lançado.<button class="small primary" id="frt">Lançar frete</button></div>`:''}
   ${etqHTML(r)}${linhas}<div class="erro"></div>
   <div class="rodape">${r.status==='em_rota'&&podeCusto()?`<button class="danger" id="canc">Cancelar remessa</button>`:''}
+  <button id="romaneio">Imprimir romaneio</button>${r.status==='recebida'&&podeSP()&&it.some(i=>i.disp>0)?`<button class="primary" id="envtudo">Enviar saldo desta remessa</button>`:''}
   ${r.status==='em_rota'&&podeSP()?`<button class="primary" id="cheg">Confirmar chegada</button>`:''}<button id="cx">Fechar</button></div>`);
   $('cx').onclick=fechar;
   if($('cheg'))$('cheg').onclick=()=>modalChegada(r.id);
@@ -1142,7 +1294,10 @@ function modalDetalhe(id){log('abriu','Remessa #'+id);
       rodar(b,async()=>{try{for(const f of fs)await enviarAnexo(r.id,f);}catch(e){b.textContent='📎 Anexar etiqueta';$('anx_arq').value='';throw e;}
         toast(fs.length>1?fs.length+' arquivos anexados.':'Etiqueta anexada.');await carregar();modalDetalhe(r.id);});};}
   if($('canc'))$('canc').onclick=()=>confirmar('Cancelar a remessa #'+r.id+'?','As quantidades voltam para o estoque de Cuiabá.','Cancelar remessa',async()=>{await rpc('cancelar_remessa',{p_remessa:r.id});toast('Remessa cancelada.');await carregar();});
-  $('modal').querySelectorAll('[data-encam]').forEach(b=>b.onclick=()=>modalEncaminhar(+b.dataset.r,+b.dataset.encam));
+  $('modal').querySelectorAll('[data-encam]').forEach(b=>b.onclick=()=>modalNovoEnvio({[+b.dataset.encam]:+b.dataset.q},()=>modalDetalhe(r.id)));
+  $('modal').querySelectorAll('[data-venv]').forEach(b=>b.onclick=()=>modalEnvio(+b.dataset.venv));
+  $('romaneio').onclick=()=>imprimirLista('Remessa #'+r.id+' — Cuiabá → SP (Carvalima)','Saída '+fd(r.data_saida)+(r.cte?' · CT-e '+r.cte:'')+(r.volumes?' · '+r.volumes+' volume(s)':''),it.map(i=>({p:produto(i.produto_id),qtd:i.qtd_enviada})));
+  if($('envtudo'))$('envtudo').onclick=()=>{const pre={};it.forEach(i=>{if(i.disp>0)pre[i.produto_id]=(pre[i.produto_id]||0)+i.disp;});modalNovoEnvio(pre,()=>modalDetalhe(r.id));};
   $('modal').querySelectorAll('[data-zoom]').forEach(b=>{if(b.dataset.zoom)b.onclick=()=>ampliar(b.dataset.zoom);});
   $('modal').querySelectorAll('[data-desf]').forEach(b=>b.onclick=()=>rodar(b,async()=>{await rpc('desfazer_encaminhamento',{p_id:+b.dataset.desf});toast('Encaminhamento desfeito.');await carregar();modalDetalhe(+b.dataset.r);}));
 }
@@ -1162,26 +1317,6 @@ function modalChegada(rid){
     toast('Chegada confirmada.');await carregar();modalDetalhe(rid);});
 }
 
-function modalEncaminhar(rid,iid){
-  const r=D.remessas.find(x=>x.id===rid),i=itensRem(r).find(x=>x.id===iid),p=produto(i.produto_id);
-  abrir(`<h2>Encaminhar mercadoria</h2><div class="sub">${esc(p.nome)} — ${un(i.disp)} un. no depósito SP (remessa #${rid}).</div>
-  <div class="campo"><label>Para onde foi?</label><select id="n_dest">${DESTINOS.map(d=>`<option>${d}</option>`).join('')}</select></div>
-  <div class="campo hidden" id="c_outro"><label>Qual destino?</label><input id="n_outro"></div>
-  <div class="duas"><div class="campo"><label>Quantidade</label><input id="n_qtd" inputmode="numeric" value="${i.disp}"></div>
-  <div class="campo"><label>Conta / loja</label><input id="n_conta" placeholder="ex.: Nexxcompany"></div></div>
-  <div class="duas"><div class="campo"><label>Nº do envio / agendamento</label><input id="n_envio"></div>
-  <div class="campo"><label>Data</label><input id="n_data" type="date" value="${hoje()}"></div></div>
-  <div class="campo"><label>Observação</label><input id="n_obs"></div>
-  <div class="meta">Se encaminhar só uma parte, o restante continua no depósito.</div>
-  <div class="erro"></div><div class="rodape"><button id="cx">Voltar</button><button class="primary" id="ok">Confirmar</button></div>`);
-  $('n_dest').onchange=()=>$('c_outro').classList.toggle('hidden',$('n_dest').value!=='Outro');
-  $('cx').onclick=()=>modalDetalhe(rid);
-  $('ok').onclick=()=>{const dest=$('n_dest').value==='Outro'?val('n_outro'):$('n_dest').value;const q=num(val('n_qtd'));const er=$('modal').querySelector('.erro');
-    if(!dest){er.textContent='Informe o destino.';return;}if(!q||q>i.disp){er.textContent='A quantidade deve ser entre 1 e '+i.disp+'.';return;}
-    rodar($('ok'),async()=>{await rpc('encaminhar',{p_item:iid,p_qtd:q,p_destino:dest,p_conta:val('n_conta'),p_envio:val('n_envio'),p_data:val('n_data')||hoje(),p_obs:val('n_obs')});
-      toast('Encaminhamento registrado.');await carregar();modalDetalhe(rid);});};
-}
-
 function confirmar(t,txt,btn,fn){
   abrir(`<h2>${esc(t)}</h2><div class="sub">${esc(txt)}</div><div class="erro"></div><div class="rodape"><button id="cx">Voltar</button><button class="primary" id="ok">${esc(btn)}</button></div>`);
   $('cx').onclick=fechar;$('ok').onclick=()=>rodar($('ok'),async()=>{await fn();fechar();});
@@ -1189,7 +1324,7 @@ function confirmar(t,txt,btn,fn){
 
 // ---------- eventos ----------
 $('app').addEventListener('click',async e=>{
-  const t=e.target.closest('[data-aba],[data-act],[data-fr],[data-rem],[data-nota],[data-bol],[data-prod],[data-arqn],[data-anxnota],[data-anxbol],[data-fb],[data-vn],[data-fn]');if(!t)return;
+  const t=e.target.closest('[data-aba],[data-act],[data-fr],[data-vsp],[data-env],[data-rem],[data-nota],[data-bol],[data-prod],[data-arqn],[data-anxnota],[data-anxbol],[data-fb],[data-vn],[data-fn]');if(!t)return;
   if(t.dataset.vn||t.dataset.fb||t.dataset.fn){if(t.dataset.vn)vistaNotas=t.dataset.vn;if(t.dataset.fb){filtroBol=t.dataset.fb;vistaNotas='boletos';}if(t.dataset.fn)filtroNF=t.dataset.fn;render();return;}
   if(t.dataset.prod){modalProduto(+t.dataset.prod);return;}
   if(t.dataset.arqn){abrirArqNota(+t.dataset.arqn);return;}
@@ -1199,12 +1334,15 @@ $('app').addEventListener('click',async e=>{
   if(t.dataset.bol){t.disabled=true;try{await rpc('marcar_boleto',{p_id:+t.dataset.bol,p_pago:t.dataset.pg==='1'});await carregar();}catch(err){toast(msgErro(err));t.disabled=false;}return;}
   if(t.dataset.aba){aba=t.dataset.aba;busca='';log('aba',t.textContent.trim());render();return;}
   if(t.dataset.fr){filtroRem=t.dataset.fr;render();return;}
+  if(t.dataset.vsp){vistaSP=t.dataset.vsp;busca='';render();return;}
+  if(t.dataset.env){modalEnvio(+t.dataset.env);return;}
   if(t.dataset.rem){modalDetalhe(+t.dataset.rem);return;}
   const a=t.dataset.act;
   if(a==='sair')sb.auth.signOut();
   if(a==='atualizar'){await carregar();toast('Atualizado.');}
   if(a==='entrada')modalEntrada();
   if(a==='remessa')modalRemessa();
+  if(a==='novoenvio')modalNovoEnvio();
   if(a==='novanota')modalNovaNota();
   if(a==='entradanf')modalEntradaNF();
   if(a==='planilha')baixarPlanilha();
@@ -1213,7 +1351,8 @@ $('app').addEventListener('click',async e=>{
   if(a==='testewhats'){t.disabled=true;try{await rpc('testar_whatsapp');toast('Teste enviado. Confira os celulares.');setTimeout(carregarWhats,4000);}catch(err){toast(msgErro(err));}t.disabled=false;}
 });
 $('app').addEventListener('input',e=>{if(e.target.id==='busca'){busca=e.target.value;render();}});
-$('app').addEventListener('change',async e=>{if(e.target.id==='filtroAc'){filtroAc=e.target.value;render();return;}const s=e.target.closest('[data-papel]');if(!s)return;
+$('app').addEventListener('change',async e=>{if(e.target.id==='filtroAc'){filtroAc=e.target.value;render();return;}
+  if(e.target.id==='f_mod'){fModSP=e.target.value;render();return;}if(e.target.id==='f_canal'){fCanalSP=e.target.value;render();return;}if(e.target.id==='f_conta'){fContaSP=e.target.value;render();return;}const s=e.target.closest('[data-papel]');if(!s)return;
   try{await rpc('definir_papel',{p_user:s.dataset.papel,p_papel:s.value||null});toast('Acesso atualizado.');await carregar();}
   catch(err){toast(msgErro(err));await carregar();}});
 
