@@ -1256,48 +1256,42 @@ function imprimirEtiquetas(lista,fmtK,rem){
   log('acao','Imprimiu '+todas.length+' etiqueta(s)'+(rem?' da remessa #'+rem.id:''));
 }
 // ---------- etiquetas das caixas-mãe da remessa ----------
-const FORMATOS_CX={
-  t10050:{nome:'Térmica 100 × 50 mm',w:100,h:50,a4:false},
-  t10070:{nome:'Térmica 100 × 70 mm',w:100,h:70,a4:false},
-  t10150:{nome:'Térmica 100 × 150 mm',w:100,h:150,a4:false},
-  a4:{nome:'Folha A4 (4 por folha)',w:105,h:148.5,a4:true}};
 function codCaixa(rid,n){return 'TB'+rid+'-'+String(n).padStart(2,'0');}
-function imprimirCaixas(r,fmtK,de,ate){
-  const f=FORMATOS_CX[fmtK]||FORMATOS_CX.t10050,tot=+r.volumes||0;de=de||1;ate=ate||tot;
-  const g=f.h>=100?1.6:f.h>=70?1.25:1;
-  const et=[];for(let n=de;n<=ate;n++){const c=codCaixa(r.id,n);
-    et.push(`<div class="et"><div class="top"><b>TIBII'S</b><span>${esc(transp(r))}</span></div>
-      <div class="mid"><div class="rm">REMESSA #${r.id}</div><div class="cx">CAIXA ${n}/${tot}</div></div>
-      <div class="rota">Cuiabá → São Paulo · saída ${fd(r.data_saida)}${r.cte?' · CT-e '+esc(r.cte):''}</div>
-      <div class="bc">${barras(c)}</div><div class="cd">${c}</div></div>`);}
-  const css=`*{box-sizing:border-box;margin:0;padding:0}body{font-family:Arial,Helvetica,sans-serif;color:#000}
-  .et{width:${f.w}mm;height:${f.h}mm;padding:${2.5*g}mm ${3*g}mm;display:flex;flex-direction:column;gap:${1*g}mm;overflow:hidden;border:${f.a4?'0.3mm dashed #999':'0'}}
-  .top{display:flex;justify-content:space-between;align-items:center;font-size:${9*g}pt}.top b{font-size:${12*g}pt}
-  .mid{display:flex;justify-content:space-between;align-items:flex-end;border-top:0.5mm solid #000;border-bottom:0.5mm solid #000;padding:${1*g}mm 0}
-  .rm{font-size:${14*g}pt;font-weight:700}.cx{font-size:${20*g}pt;font-weight:800}
-  .rota{font-size:${7.5*g}pt}.bc{flex:1;min-height:0}.bc svg{width:100%;height:100%;display:block}
-  .cd{font-size:${12*g}pt;font-weight:700;text-align:center;letter-spacing:1px}`+
-  (f.a4?`@page{size:A4;margin:0}.folha{display:grid;grid-template-columns:repeat(2,${f.w}mm);grid-auto-rows:${f.h}mm}`
-       :`@page{size:${f.w}mm ${f.h}mm;margin:0}.et{page-break-after:always;break-after:page}.et:last-child{page-break-after:auto;break-after:auto}`);
-  const html=`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Caixas-mãe remessa ${r.id}</title><style>${css}</style></head><body>${f.a4?`<div class="folha">${et.join('')}</div>`:et.join('')}</body></html>`;
-  const fr=document.createElement('iframe');fr.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0';document.body.appendChild(fr);
-  const d=fr.contentWindow.document;d.open();d.write(html);d.close();
-  setTimeout(()=>{fr.contentWindow.focus();fr.contentWindow.print();setTimeout(()=>fr.remove(),60000);},400);
-  log('acao','Imprimiu '+et.length+' etiqueta(s) de caixa-mãe da remessa #'+r.id);
+let _jspdf=null;
+function carregarJsPDF(){if(window.jspdf)return Promise.resolve();if(_jspdf)return _jspdf;
+  _jspdf=new Promise((ok,er)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';s.onload=ok;s.onerror=()=>{_jspdf=null;er(new Error('Não foi possível carregar o gerador de PDF. Verifique a internet.'));};document.head.appendChild(s);});return _jspdf;}
+function barrasPdf(doc,txt,x,y,w,h){
+  const v=[...txt].map(c=>c.charCodeAt(0)-32);let ck=104;v.forEach((q,i)=>ck+=q*(i+1));
+  const cod=[104,...v,ck%103,106].map(i=>C128[i]).join('');const tot=[...cod].reduce((t,c)=>t+(+c),0),m=w/tot;
+  let cx=x;[...cod].forEach((c,i)=>{const ww=+c*m;if(i%2===0)doc.rect(cx,y,ww,h,'F');cx+=ww;});}
+async function pdfCaixas(r,de,ate){
+  await carregarJsPDF();const {jsPDF}=window.jspdf;const tot=+r.volumes||0;de=de||1;ate=ate||tot;
+  const doc=new jsPDF({unit:'mm',format:[100,150],orientation:'portrait'});doc.setTextColor(0);doc.setDrawColor(0);doc.setFillColor(0,0,0);
+  for(let n=de;n<=ate;n++){if(n>de)doc.addPage([100,150],'portrait');const c=codCaixa(r.id,n);
+    doc.setFont('helvetica','bold');doc.setFontSize(22);doc.text("TIBII'S",8,16);
+    doc.setFont('helvetica','normal');doc.setFontSize(11);doc.text(transp(r),92,16,{align:'right'});
+    doc.setLineWidth(0.6);doc.line(8,21,92,21);
+    doc.setFont('helvetica','bold');doc.setFontSize(26);doc.text('REMESSA #'+r.id,50,36,{align:'center'});
+    doc.setFont('helvetica','normal');doc.setFontSize(16);doc.text('CAIXA',50,50,{align:'center'});
+    doc.setFont('helvetica','bold');doc.setFontSize(64);doc.text(n+'/'+tot,50,76,{align:'center'});
+    doc.line(8,84,92,84);
+    doc.setFont('helvetica','normal');doc.setFontSize(13);doc.text('Cuiabá  >  São Paulo',50,93,{align:'center'});
+    doc.setFontSize(10);doc.text('Saída '+fd(r.data_saida)+(r.cte?'  ·  CT-e '+r.cte:''),50,100,{align:'center'});
+    barrasPdf(doc,c,10,106,80,28);
+    doc.setFont('helvetica','bold');doc.setFontSize(18);doc.text(c,50,144,{align:'center'});}
+  doc.save('Etiquetas caixas-mae remessa '+r.id+'.pdf');
+  log('acao','Gerou PDF com '+(ate-de+1)+' etiqueta(s) de caixa-mãe da remessa #'+r.id);
 }
 function modalEtqCaixas(rid,nova){const r=D.remessas.find(x=>x.id===rid);if(!r)return;const tot=+r.volumes||0;
-  const fk=lerPref('tibiis_etqcx','t10050');
   abrir(`<h2>${nova?'Remessa #'+r.id+' criada ✅':'Etiquetas das caixas-mãe'}</h2>
-  <div class="sub">${nova?'Agora imprima as etiquetas e cole uma em cada caixa-mãe antes de despachar.<br>':''}Remessa #${r.id} · ${esc(transp(r))} · <b>${un(tot)} caixa(s)-mãe</b>. Cada etiqueta tem um código único (ex.: ${codCaixa(r.id,1)}) que é bipado na coleta e na chegada.</div>
-  ${tot?`<div class="tres"><div class="campo"><label>Tamanho</label><select id="ec_f">${Object.entries(FORMATOS_CX).map(([k,f])=>`<option value="${k}" ${k===fk?'selected':''}>${f.nome}</option>`).join('')}</select></div>
-  <div class="campo"><label>Da caixa</label><input id="ec_de" inputmode="numeric" value="1"></div><div class="campo"><label>Até a caixa</label><input id="ec_ate" inputmode="numeric" value="${tot}"></div></div>`
+  <div class="sub">${nova?'Agora gere o PDF das etiquetas (10 × 15 cm), imprima e cole uma em cada caixa-mãe antes de despachar.<br>':''}Remessa #${r.id} · ${esc(transp(r))} · <b>${un(tot)} caixa(s)-mãe</b>. Cada etiqueta tem um código único (ex.: ${codCaixa(r.id,1)}) que é bipado na coleta e na chegada.</div>
+  ${tot?`<div class="meta" style="margin-bottom:6px">Formato: <b>PDF 10 × 15 cm</b>, uma etiqueta por página.</div><div class="duas"><div class="campo"><label>Da caixa</label><input id="ec_de" inputmode="numeric" value="1"></div><div class="campo"><label>Até a caixa</label><input id="ec_ate" inputmode="numeric" value="${tot}"></div></div>`
   :'<div class="warn">Esta remessa não tem quantidade de caixas-mãe. Informe a quantidade primeiro.</div>'}
   ${podeRemessa()&&r.status==='em_rota'?`<div class="duas"><div class="campo"><label>Quantidade de caixas-mãe</label><input id="ec_q" inputmode="numeric" value="${tot||''}"></div><div class="campo"><label>&nbsp;</label><button id="ec_salvar">Alterar quantidade</button></div></div>`:''}
-  <div class="erro"></div><div class="rodape"><button id="cx">${nova?'Agora não':'Voltar'}</button>${tot?'<button class="primary" id="ok">🏷 Imprimir etiquetas</button>':''}</div>`);
+  <div class="erro"></div><div class="rodape"><button id="cx">${nova?'Agora não':'Voltar'}</button>${tot?'<button class="primary" id="ok">📄 Gerar PDF das etiquetas</button>':''}</div>`);
   $('cx').onclick=()=>modalDetalhe(rid);
-  if($('ec_f'))$('ec_f').onchange=()=>gravarPref('tibiis_etqcx',$('ec_f').value);
   if($('ok'))$('ok').onclick=()=>{const de=num(val('ec_de'))||1,ate=num(val('ec_ate'))||tot;
-    if(de<1||ate>tot||de>ate){$('modal').querySelector('.erro').textContent='Intervalo entre 1 e '+tot+'.';return;}imprimirCaixas(r,$('ec_f').value,de,ate);};
+    if(de<1||ate>tot||de>ate){$('modal').querySelector('.erro').textContent='Intervalo entre 1 e '+tot+'.';return;}rodar($('ok'),async()=>{await pdfCaixas(r,de,ate);toast('PDF gerado.');});};
   if($('ec_salvar'))$('ec_salvar').onclick=()=>{const q=num(val('ec_q'));if(!q){$('modal').querySelector('.erro').textContent='Informe a quantidade de caixas.';return;}
     rodar($('ec_salvar'),async()=>{await rpc('definir_volumes',{p_remessa:rid,p_volumes:q});toast('Quantidade de caixas atualizada.');await carregar();modalEtqCaixas(rid);});};
 }
