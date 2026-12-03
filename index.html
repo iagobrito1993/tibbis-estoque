@@ -510,7 +510,7 @@ function modalNovoEnvio(pre,voltar){
   <div class="campo"><label>Data</label><input id="v_data" type="date" value="${hoje()}"></div></div>
   <div class="duas"><div class="campo"><label>Nº do envio / agendamento / coleta</label><input id="v_num"></div>
   <div class="campo"><label>Observação</label><input id="v_obs"></div></div>
-  <div class="campo"><label>Lançar produto (nome, SKU ou EAN — pode usar o leitor de código)</label><div style="position:relative"><input id="v_busca" type="search" autocomplete="off" placeholder="Digite ou bipe o código e tecle Enter…"><div id="v_sug" class="tab hidden" style="background:#fff;margin-top:6px;max-height:320px;overflow:auto;box-shadow:0 8px 24px rgba(0,0,0,.12)"></div></div></div>
+  <div class="campo"><label>Lançar produto (nome, SKU ou EAN — pode usar o leitor de código)</label><div style="position:relative"><div style="display:flex;gap:6px"><input id="v_busca" type="search" autocomplete="off" placeholder="Digite ou bipe o código e tecle Enter…"><button class="primary" id="v_cam" type="button" style="white-space:nowrap">📷 Ler código de barras</button></div><div id="v_sug" class="tab hidden" style="background:#fff;margin-top:6px;max-height:320px;overflow:auto;box-shadow:0 8px 24px rgba(0,0,0,.12)"></div></div></div>
   <div class="scroll"><table class="planilha" id="v_tab"></table></div>
   <div class="total" id="v_tot"></div>
   <div class="campo" style="margin-top:8px"><label>Comprovante do envio (PDF ou foto)</label><input id="v_arq" type="file" accept="application/pdf,image/*" multiple></div>
@@ -526,7 +526,7 @@ function modalNovoEnvio(pre,voltar){
       tr.style.background=ruim?'#fff5f5':'';let w=tr.querySelector('.warn');if(ruim&&!w){w=document.createElement('div');w.className='warn';tr.children[1].appendChild(w);}if(w){if(ruim)w.textContent=sd?'Saldo no sistema: '+un(sd)+' un. — o excedente fica marcado “sem saldo”':'Sem saldo no sistema — fica marcado “sem saldo”';else w.remove();}tot();});
     t.querySelectorAll('[data-vrm]').forEach(b=>b.onclick=()=>{sel.splice(+b.dataset.vrm,1);desenhar();});tot();};
   const tot=()=>{const q=sel.reduce((s,x)=>s+(x.qtd||0),0);$('v_tot').innerHTML=sel.length?`<b>${un(q)}</b> un. em ${sel.length} item(ns) lançado(s)`:'';};
-  const adicionar=pid=>{const x=sel.find(y=>y.pid===pid);if(x)x.qtd=(x.qtd||0)+1;else sel.push({pid,qtd:1});$('v_busca').value='';$('v_sug').classList.add('hidden');desenhar();$('v_busca').focus();};
+  const adicionar=(pid,semFoco)=>{const x=sel.find(y=>y.pid===pid);if(x)x.qtd=(x.qtd||0)+1;else sel.push({pid,qtd:1});$('v_busca').value='';$('v_sug').classList.add('hidden');desenhar();if(!semFoco)$('v_busca').focus();};
   const norm=t=>String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
   const achar=q=>{q=norm(q).trim();if(!q)return [];const d=soDig(q),ps=q.split(/\s+/);
     return D.produtos.filter(p=>{const t=norm(p.nome+' '+(p.sku||''));return ps.every(w=>t.includes(w))||(d.length>=4&&d===q.replace(/\s/g,'')&&soDig(p.sku).includes(d));}).sort((a,b)=>saldo(b.id)-saldo(a.id)||a.nome.localeCompare(b.nome)).slice(0,12);};
@@ -534,9 +534,12 @@ function modalNovoEnvio(pre,voltar){
     if(!$('v_busca').value.trim()){s.classList.add('hidden');return;}
     s.innerHTML=r.length?r.map(p=>`<div class="lin click" data-vadd="${p.id}" style="cursor:pointer"><div class="pinfo">${foto(p,1)}<div>${esc(p.nome)}<div class="meta">${p.sku?esc(p.sku)+' · ':''}<b>${un(saldo(p.id))}</b> no depósito SP</div></div></div><button class="small primary">Adicionar</button></div>`).join(''):'<div class="lin meta">Nenhum produto encontrado.</div>';
     s.classList.remove('hidden');s.querySelectorAll('[data-vadd]').forEach(l=>l.onclick=()=>adicionar(+l.dataset.vadd));};
+  const porCodigo=v=>D.produtos.find(p=>p.sku&&(p.sku.trim().toLowerCase()===v.toLowerCase()||(soDig(v).length>=8&&soDig(p.sku)===soDig(v))));
   $('v_busca').onkeydown=ev=>{if(ev.key!=='Enter')return;ev.preventDefault();const v=$('v_busca').value.trim();if(!v)return;
-    const exato=D.produtos.find(p=>p.sku&&(p.sku.trim().toLowerCase()===v.toLowerCase()||(soDig(v).length>=8&&soDig(p.sku)===soDig(v))));
+    const exato=porCodigo(v);
     const r=exato?[exato]:achar(v);if(r.length===1)adicionar(r[0].id);else if(!r.length)toast('Produto não encontrado: '+v);};
+  $('v_cam').onclick=()=>lerCodigoCamera(cod=>{const p=porCodigo(cod);if(!p){toast('Código '+cod+' não cadastrado.');return false;}
+    adicionar(p.id,1);const x=sel.find(y=>y.pid===p.id);toast('✓ '+p.nome+' — '+x.qtd+' un.');return p.nome+' — '+x.qtd+' un.';});
   desenhar();
   $('cx').onclick=()=>voltar?voltar():fechar();
   $('ok').onclick=()=>{const er=$('modal').querySelector('.erro');er.textContent='';
@@ -1157,6 +1160,39 @@ function modalProduto(pid){
     $('pf_arq').onchange=()=>{const f=$('pf_arq').files[0];if(!f)return;const b=$('pf_tirar'),rot=b.textContent;b.textContent='Enviando foto…';
       rodar(b,async()=>{try{await enviarFoto(pid,f);}catch(e){b.textContent=rot;$('pf_arq').value='';throw e;}toast('Foto salva.');render();modalProduto(pid);});};}
   if($('pf_rem'))$('pf_rem').onclick=()=>rodar($('pf_rem'),async()=>{const ant=p.foto_url;await rpc('definir_foto',{p_produto:pid,p_url:''});apagarFotoAntiga(ant);p.foto_url=null;toast('Foto removida.');render();modalProduto(pid);});
+}
+
+// ---------- leitor de código de barras pela câmera ----------
+let _zx=null;
+function carregarZXing(){if(window.ZXing)return Promise.resolve();if(_zx)return _zx;
+  _zx=new Promise((ok,er)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js';s.onload=ok;s.onerror=()=>{_zx=null;er(new Error('Não foi possível carregar o leitor. Verifique a internet.'));};document.head.appendChild(s);});return _zx;}
+async function lerCodigoCamera(aoLer){
+  const d=document.createElement('div');d.className='lb';d.style.cssText+=';flex-direction:column;gap:10px;cursor:default;z-index:9999';
+  d.innerHTML=`<div style="color:#fff;font-weight:600">Aponte a câmera para o código de barras</div>
+  <div style="position:relative;width:min(92vw,520px)"><video id="cam_v" playsinline muted style="width:100%;border-radius:12px;background:#000"></video>
+  <div style="position:absolute;left:8%;right:8%;top:45%;height:2px;background:#ef4444;box-shadow:0 0 8px #ef4444"></div></div>
+  <div id="cam_m" style="color:#fff;min-height:22px;text-align:center"></div>
+  <button id="cam_x" class="primary">Concluir</button>`;
+  document.body.appendChild(d);
+  let leitor=null,nat=null,stream=null,fim=false,ult='',ultT=0,raf=0;
+  const parar=()=>{fim=true;try{leitor&&leitor.reset();}catch(e){}cancelAnimationFrame(raf);if(stream)stream.getTracks().forEach(t=>t.stop());d.remove();};
+  d.querySelector('#cam_x').onclick=parar;
+  const msg=t=>{d.querySelector('#cam_m').textContent=t;};
+  const lido=cod=>{cod=String(cod||'').trim();if(!cod)return;const t=Date.now();if(cod===ult&&t-ultT<1800)return;ult=cod;ultT=t;
+    try{navigator.vibrate&&navigator.vibrate(80);}catch(e){}
+    const r=aoLer(cod);msg(r?'✓ '+r:'Código '+cod+' não cadastrado');};
+  const v=d.querySelector('#cam_v');
+  try{
+    if('BarcodeDetector' in window){
+      nat=new BarcodeDetector({formats:['ean_13','ean_8','upc_a','upc_e','code_128','code_39','itf','qr_code']});
+      stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}}});v.srcObject=stream;await v.play();
+      const loop=async()=>{if(fim)return;try{const c=await nat.detect(v);if(c&&c[0])lido(c[0].rawValue);}catch(e){}raf=requestAnimationFrame(()=>setTimeout(loop,120));};loop();
+    }else{
+      msg('Carregando leitor…');await carregarZXing();if(fim)return;msg('');
+      leitor=new ZXing.BrowserMultiFormatReader();
+      await leitor.decodeFromConstraints({video:{facingMode:{ideal:'environment'}}},v,(res)=>{if(res&&!fim)lido(res.getText());});
+    }
+  }catch(e){msg(/Permission|NotAllowed/i.test(e&&e.name+e.message)?'Permita o uso da câmera no navegador para ler o código.':(e.message||'Não foi possível abrir a câmera.'));}
 }
 
 // ---------- etiquetas ----------
