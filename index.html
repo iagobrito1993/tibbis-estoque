@@ -355,7 +355,7 @@ async function carregar(){
     const e=r.find(x=>x.error);if(e)throw e.error;
     D.produtos=r[0].data;D.remessas=r[1].data;D.perfis=ehAdmin()?r[2].data:(r[2].data||[]).filter(p=>!NOME_OCULTO.includes(p.user_id)||p.user_id===sessao.user.id);D.entradas=r[3]?r[3].data:[];D.notas=r[4]?r[4].data:[];D.boletos=r[5]?r[5].data:[];D.anexosNota=r[6]?r[6].data:[];D.vinculos=r[7]?r[7].data:[];
     if(pa){const x=await pa;D.acessos=x.data||[];}
-    const ev=await sb.from('envios_sp').select('*, envio_anexos(id,nome,caminho,tamanho,criado_por,criado_em), encaminhamentos(id,qtd,item_id)').order('id',{ascending:false}).limit(2000);
+    const ev=await sb.from('envios_sp').select('*, envio_anexos(id,nome,caminho,tamanho,criado_por,criado_em), encaminhamentos(id,qtd,item_id,produto_id,obs)').order('id',{ascending:false}).limit(2000);
     D.envios=ev.error?[]:(ev.data||[]);D.enviosOk=!ev.error;
   }catch(e){console.error(e);toast('Não foi possível atualizar os dados.');}
   carregando=false;render();
@@ -433,8 +433,8 @@ function estoqueSP(){const m={};
   D.remessas.forEach(r=>itensRem(r).forEach(i=>{const k=i.produto_id;m[k]=m[k]||{pid:k,dep:0,cam:0,custoTot:0};
     if(r.status==='em_rota')m[k].cam+=i.qtd_enviada;
     if(r.status==='recebida'&&i.disp>0){m[k].dep+=i.disp;if(i.custo)m[k].custoTot+=i.disp*i.custo.custo_sp;}}));return m;}
-function itensEnvio(e,ix){ix=ix||idxItens();const m={};(e.encaminhamentos||[]).forEach(x=>{const k=ix[x.item_id]?ix[x.item_id].pid:0;m[k]=(m[k]||0)+x.qtd;});
-  return Object.entries(m).map(([pid,q])=>({pid:+pid,qtd:q,p:produto(+pid)})).sort((a,b)=>a.p.nome.localeCompare(b.p.nome));}
+function itensEnvio(e,ix){ix=ix||idxItens();const m={};const sem={};(e.encaminhamentos||[]).forEach(x=>{const k=x.produto_id||(ix[x.item_id]?ix[x.item_id].pid:0);m[k]=(m[k]||0)+x.qtd;if(!x.item_id)sem[k]=(sem[k]||0)+x.qtd;});
+  return Object.entries(m).map(([pid,q])=>({pid:+pid,qtd:q,sem:sem[pid]||0,p:produto(+pid)})).sort((a,b)=>a.p.nome.localeCompare(b.p.nome));}
 function totEnvio(e){return (e.encaminhamentos||[]).reduce((s,x)=>s+x.qtd,0);}
 function destEnvio(e){return e.modalidade+' '+e.canal;}
 function badgeMod(m){const c={Full:'color:#1d4ed8;background:#dbeafe','Agência':'color:#7c2d12;background:#ffedd5',Flex:'color:#15803d;background:#dcfce7'}[m]||'color:#6b6862;background:#eceae4';return `<span class="badge" style="${c}">${esc(m)}</span>`;}
@@ -510,7 +510,7 @@ function modalNovoEnvio(pre,voltar){
   <div class="campo"><label>Data</label><input id="v_data" type="date" value="${hoje()}"></div></div>
   <div class="duas"><div class="campo"><label>Nº do envio / agendamento / coleta</label><input id="v_num"></div>
   <div class="campo"><label>Observação</label><input id="v_obs"></div></div>
-  <div class="campo"><label>Lançar produto (nome, SKU ou EAN — pode usar o leitor de código)</label><div style="position:relative"><input id="v_busca" type="search" autocomplete="off" placeholder="Digite ou bipe o código e tecle Enter…"><div id="v_sug" class="tab hidden" style="background:#fff;position:absolute;left:0;right:0;top:100%;z-index:5;max-height:300px;overflow:auto;box-shadow:0 8px 24px rgba(0,0,0,.12)"></div></div></div>
+  <div class="campo"><label>Lançar produto (nome, SKU ou EAN — pode usar o leitor de código)</label><div style="position:relative"><input id="v_busca" type="search" autocomplete="off" placeholder="Digite ou bipe o código e tecle Enter…"><div id="v_sug" class="tab hidden" style="background:#fff;margin-top:6px;max-height:320px;overflow:auto;box-shadow:0 8px 24px rgba(0,0,0,.12)"></div></div></div>
   <div class="scroll"><table class="planilha" id="v_tab"></table></div>
   <div class="total" id="v_tot"></div>
   <div class="campo" style="margin-top:8px"><label>Comprovante do envio (PDF ou foto)</label><input id="v_arq" type="file" accept="application/pdf,image/*" multiple></div>
@@ -520,15 +520,16 @@ function modalNovoEnvio(pre,voltar){
   const desenhar=()=>{const t=$('v_tab');
     if(!sel.length){t.innerHTML='<tr><td class="meta" style="white-space:normal">Nenhum item lançado ainda. Busque o produto acima e tecle Enter ou toque nele para adicionar.</td></tr>';}
     else t.innerHTML=`<tr><th>#</th><th>Produto</th><th>SKU/EAN</th><th class="n">Saldo SP</th><th class="n">Qtd</th><th></th></tr>`+sel.map((x,i)=>{const p=produto(x.pid),sd=saldo(x.pid),ruim=x.qtd>sd;
-      return `<tr${ruim?' style="background:#fff5f5"':''}><td>${i+1}</td><td style="white-space:normal">${esc(p.nome)}${ruim?`<div class="warn">${sd?'Saldo em SP é só '+un(sd)+' un.':'Sem saldo em SP'}</div>`:''}</td><td>${esc(p.sku||'')}</td><td class="n">${un(sd)}</td>
+      return `<tr${ruim?' style="background:#fff5f5"':''}><td>${i+1}</td><td style="white-space:normal">${esc(p.nome)}${ruim?`<div class="warn">${sd?'Saldo no sistema: '+un(sd)+' un. — o excedente fica marcado “sem saldo”':'Sem saldo no sistema — fica marcado “sem saldo”'}</div>`:''}</td><td>${esc(p.sku||'')}</td><td class="n">${un(sd)}</td>
       <td class="n"><input data-vq="${i}" inputmode="numeric" value="${x.qtd}" style="width:80px;text-align:right"></td><td><button class="small" data-vrm="${i}">Remover</button></td></tr>`;}).join('');
     t.querySelectorAll('[data-vq]').forEach(e=>e.oninput=()=>{const x=sel[+e.dataset.vq];x.qtd=num(e.value);const sd=saldo(x.pid),tr=e.closest('tr'),ruim=x.qtd>sd;
-      tr.style.background=ruim?'#fff5f5':'';let w=tr.querySelector('.warn');if(ruim&&!w){w=document.createElement('div');w.className='warn';tr.children[1].appendChild(w);}if(w){if(ruim)w.textContent=sd?'Saldo em SP é só '+un(sd)+' un.':'Sem saldo em SP';else w.remove();}tot();});
+      tr.style.background=ruim?'#fff5f5':'';let w=tr.querySelector('.warn');if(ruim&&!w){w=document.createElement('div');w.className='warn';tr.children[1].appendChild(w);}if(w){if(ruim)w.textContent=sd?'Saldo no sistema: '+un(sd)+' un. — o excedente fica marcado “sem saldo”':'Sem saldo no sistema — fica marcado “sem saldo”';else w.remove();}tot();});
     t.querySelectorAll('[data-vrm]').forEach(b=>b.onclick=()=>{sel.splice(+b.dataset.vrm,1);desenhar();});tot();};
   const tot=()=>{const q=sel.reduce((s,x)=>s+(x.qtd||0),0);$('v_tot').innerHTML=sel.length?`<b>${un(q)}</b> un. em ${sel.length} item(ns) lançado(s)`:'';};
   const adicionar=pid=>{const x=sel.find(y=>y.pid===pid);if(x)x.qtd=(x.qtd||0)+1;else sel.push({pid,qtd:1});$('v_busca').value='';$('v_sug').classList.add('hidden');desenhar();$('v_busca').focus();};
-  const achar=q=>{q=q.trim().toLowerCase();if(!q)return [];const d=soDig(q);
-    return D.produtos.filter(p=>(p.nome+' '+(p.sku||'')).toLowerCase().includes(q)||(d.length>=4&&soDig(p.sku).includes(d))).sort((a,b)=>saldo(b.id)-saldo(a.id)||a.nome.localeCompare(b.nome)).slice(0,12);};
+  const norm=t=>String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  const achar=q=>{q=norm(q).trim();if(!q)return [];const d=soDig(q),ps=q.split(/\s+/);
+    return D.produtos.filter(p=>{const t=norm(p.nome+' '+(p.sku||''));return ps.every(w=>t.includes(w))||(d.length>=4&&d===q.replace(/\s/g,'')&&soDig(p.sku).includes(d));}).sort((a,b)=>saldo(b.id)-saldo(a.id)||a.nome.localeCompare(b.nome)).slice(0,12);};
   $('v_busca').oninput=()=>{const r=achar($('v_busca').value),s=$('v_sug');
     if(!$('v_busca').value.trim()){s.classList.add('hidden');return;}
     s.innerHTML=r.length?r.map(p=>`<div class="lin click" data-vadd="${p.id}" style="cursor:pointer"><div class="pinfo">${foto(p,1)}<div>${esc(p.nome)}<div class="meta">${p.sku?esc(p.sku)+' · ':''}<b>${un(saldo(p.id))}</b> no depósito SP</div></div></div><button class="small primary">Adicionar</button></div>`).join(''):'<div class="lin meta">Nenhum produto encontrado.</div>';
@@ -539,8 +540,7 @@ function modalNovoEnvio(pre,voltar){
   desenhar();
   $('cx').onclick=()=>voltar?voltar():fechar();
   $('ok').onclick=()=>{const er=$('modal').querySelector('.erro');er.textContent='';
-    const itens=[];let ruim='';sel.forEach(x=>{if(!x.qtd)return;if(x.qtd>saldo(x.pid))ruim=produto(x.pid).nome+': saldo em SP é '+un(saldo(x.pid))+' un.';itens.push({produto_id:x.pid,qtd:x.qtd});});
-    if(ruim){er.textContent=ruim;return;}if(!itens.length){er.textContent='Informe a quantidade de pelo menos um produto.';return;}
+    const itens=[];sel.forEach(x=>{if(x.qtd)itens.push({produto_id:x.pid,qtd:x.qtd});});if(!itens.length){er.textContent='Informe a quantidade de pelo menos um produto.';return;}
     const arqs=[...$('v_arq').files];
     rodar($('ok'),async()=>{const mod=$('v_mod').value,canal=$('v_canal').value,conta=$('v_conta').value;
       const id=await rpc('registrar_envio',{p_canal:canal,p_modalidade:mod,p_conta:conta,p_numero:val('v_num'),p_data:val('v_data')||hoje(),p_obs:val('v_obs'),p_itens:itens});
@@ -577,7 +577,7 @@ function modalEnvio(id){log('abriu','Envio #'+id);
   <div class="item"><b>📎 Comprovante do envio</b>
   ${an.length?an.map(x=>`<div class="enc"><span>📄 ${esc(x.nome)} · ${fts(x.criado_em)}${nomeDe(x.criado_por)?' · '+esc(nomeDe(x.criado_por)):''}</span><span><button class="small" data-cpa="${x.id}">Abrir</button>${pode?` <button class="small" data-cpd="${x.id}">Remover</button>`:''}</span></div>`).join(''):'<div class="warn">Nenhum comprovante anexado ainda.</div>'}
   ${pode?`<input type="file" id="cp_arq" accept="application/pdf,image/*" multiple hidden><div style="margin-top:8px"><button class="small primary" id="cp_add">📎 Anexar comprovante</button> <span class="meta">PDF ou foto, até 20 MB</span></div>`:''}</div>
-  <div class="scroll"><table class="planilha"><tr><th>Produto</th><th>SKU/EAN</th><th class="n">Qtd</th></tr>${its.map(x=>`<tr><td>${esc(x.p.nome)}</td><td>${esc(x.p.sku||'')}</td><td class="n">${un(x.qtd)}</td></tr>`).join('')}
+  <div class="scroll"><table class="planilha"><tr><th>Produto</th><th>SKU/EAN</th><th class="n">Qtd</th></tr>${its.map(x=>`<tr><td style="white-space:normal">${esc(x.p.nome)}${x.sem?`<div class="warn">${un(x.sem)} un. sem saldo no sistema</div>`:''}</td><td>${esc(x.p.sku||'')}</td><td class="n">${un(x.qtd)}</td></tr>`).join('')}
   <tr><td><b>Total</b></td><td></td><td class="n"><b>${un(totEnvio(e))}</b></td></tr></table></div>
   <div class="erro"></div><div class="rodape">${pode?'<button class="danger" id="desf">Desfazer envio</button>':''}<button id="imp">Imprimir</button><button id="cx">Fechar</button></div>`,true);
   $('cx').onclick=fechar;
