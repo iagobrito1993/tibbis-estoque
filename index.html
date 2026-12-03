@@ -266,7 +266,7 @@ function msgErro(e){const m=(e&&(e.message||e.error_description))||'Erro inesper
   if(/exceeded the maximum allowed size|Payload too large/i.test(m))return 'A foto é grande demais. Tente outra.';
   if(/Failed to fetch|NetworkError/i.test(m))return 'Sem conexão com a internet. Tente de novo.';
   return m;}
-const NOMES_ACAO={registrar_entrada:'Registrou entrada de mercadoria',criar_remessa:'Criou remessa para SP',definir_frete:'Lançou frete da remessa',cancelar_remessa:'Cancelou remessa',confirmar_chegada:'Confirmou chegada em SP',encaminhar:'Encaminhou mercadoria',registrar_envio:'Registrou envio do depósito SP',definir_transportadora:'Definiu o frete da remessa',bipar_caixa:'Bipou caixa-mãe na coleta',remover_caixa:'Removeu caixa da coleta',concluir_coleta:'Concluiu coleta aérea',reabrir_coleta:'Reabriu coleta aérea',definir_coleta_valor:'Lançou custo da coleta',desfazer_envio:'Desfez envio do depósito SP',desfazer_encaminhamento:'Desfez encaminhamento',salvar_nota:'Salvou nota fiscal',entrada_por_nota:'Deu entrada por nota fiscal (XML)',marcar_boleto:'Alterou boleto',excluir_nota:'Excluiu nota',definir_papel:'Alterou acesso de usuário',salvar_whatsapp:'Alterou configuração do WhatsApp',definir_foto:'Anexou/alterou foto de produto',testar_whatsapp:'Testou WhatsApp',ativar_numero:'Ativou número WhatsApp',zerar_tudo:'Zerou o sistema'};
+const NOMES_ACAO={registrar_entrada:'Registrou entrada de mercadoria',criar_remessa:'Criou remessa para SP',definir_frete:'Lançou frete da remessa',cancelar_remessa:'Cancelou remessa',confirmar_chegada:'Confirmou chegada em SP',encaminhar:'Encaminhou mercadoria',registrar_envio:'Registrou envio do depósito SP',definir_transportadora:'Definiu o frete da remessa',bipar_caixa:'Bipou caixa-mãe na coleta',definir_volumes:'Alterou quantidade de caixas-mãe',remover_caixa:'Removeu caixa da coleta',concluir_coleta:'Concluiu coleta aérea',reabrir_coleta:'Reabriu coleta aérea',definir_coleta_valor:'Lançou custo da coleta',desfazer_envio:'Desfez envio do depósito SP',desfazer_encaminhamento:'Desfez encaminhamento',salvar_nota:'Salvou nota fiscal',entrada_por_nota:'Deu entrada por nota fiscal (XML)',marcar_boleto:'Alterou boleto',excluir_nota:'Excluiu nota',definir_papel:'Alterou acesso de usuário',salvar_whatsapp:'Alterou configuração do WhatsApp',definir_foto:'Anexou/alterou foto de produto',testar_whatsapp:'Testou WhatsApp',ativar_numero:'Ativou número WhatsApp',zerar_tudo:'Zerou o sistema'};
 function log(ev,d){try{sb.rpc('registrar_acesso',{p_evento:ev,p_detalhe:d==null?null:String(d).slice(0,300)}).then(()=>{},()=>{});}catch(e){}}
 async function rpc(fn,args){const {data,error}=await sb.rpc(fn,args);if(error)throw error;log('acao',NOMES_ACAO[fn]||fn);return data;}
 
@@ -434,7 +434,7 @@ function cardRemessa(r){
   if(c&&verCusto()&&Number(c.frete))extra+=`<div class="meta">Frete ${brl(c.frete)} · ${brl(c.frete_unit,4)} por unidade</div>`;
   const pf=pendFrete(r);if(pf.length)extra+=`<div class="warn">⚠ Frete pendente: ${pf.join(', ')}</div>`;
   return `<div class="card click" ${perfil.papel==='coleta'?`data-col="${r.id}"`:`data-rem="${r.id}"`}><div><div class="t">Remessa #${r.id} ${emColeta(r)?'':badgeRem(r.status)} ${badgeColeta(r)}</div>
-    <div class="meta">Saída ${fd(r.data_saida)} · ${esc(transp(r))}${r.cte?' · CT-e '+esc(r.cte):''}${r.volumes?' · '+un(r.volumes)+' vol.':''} · ${it.length} produto(s)${(r.remessa_anexos||[]).length?' · 🏷 etiqueta anexada':''}</div>${extra}</div>
+    <div class="meta">Saída ${fd(r.data_saida)} · ${esc(transp(r))}${r.cte?' · CT-e '+esc(r.cte):''}${r.volumes?' · '+un(r.volumes)+' cx-mãe':''} · ${it.length} produto(s)${(r.remessa_anexos||[]).length?' · 🏷 etiqueta anexada':''}</div>${extra}</div>
     <div class="dir"><div class="n">${un(env)} un.</div><button class="small">Abrir</button></div></div>`;
 }
 
@@ -1255,6 +1255,52 @@ function imprimirEtiquetas(lista,fmtK,rem){
   setTimeout(()=>{fr.contentWindow.focus();fr.contentWindow.print();setTimeout(()=>fr.remove(),60000);},400);
   log('acao','Imprimiu '+todas.length+' etiqueta(s)'+(rem?' da remessa #'+rem.id:''));
 }
+// ---------- etiquetas das caixas-mãe da remessa ----------
+const FORMATOS_CX={
+  t10050:{nome:'Térmica 100 × 50 mm',w:100,h:50,a4:false},
+  t10070:{nome:'Térmica 100 × 70 mm',w:100,h:70,a4:false},
+  t10150:{nome:'Térmica 100 × 150 mm',w:100,h:150,a4:false},
+  a4:{nome:'Folha A4 (4 por folha)',w:105,h:148.5,a4:true}};
+function codCaixa(rid,n){return 'TB'+rid+'-'+String(n).padStart(2,'0');}
+function imprimirCaixas(r,fmtK,de,ate){
+  const f=FORMATOS_CX[fmtK]||FORMATOS_CX.t10050,tot=+r.volumes||0;de=de||1;ate=ate||tot;
+  const g=f.h>=100?1.6:f.h>=70?1.25:1;
+  const et=[];for(let n=de;n<=ate;n++){const c=codCaixa(r.id,n);
+    et.push(`<div class="et"><div class="top"><b>TIBII'S</b><span>${esc(transp(r))}</span></div>
+      <div class="mid"><div class="rm">REMESSA #${r.id}</div><div class="cx">CAIXA ${n}/${tot}</div></div>
+      <div class="rota">Cuiabá → São Paulo · saída ${fd(r.data_saida)}${r.cte?' · CT-e '+esc(r.cte):''}</div>
+      <div class="bc">${barras(c)}</div><div class="cd">${c}</div></div>`);}
+  const css=`*{box-sizing:border-box;margin:0;padding:0}body{font-family:Arial,Helvetica,sans-serif;color:#000}
+  .et{width:${f.w}mm;height:${f.h}mm;padding:${2.5*g}mm ${3*g}mm;display:flex;flex-direction:column;gap:${1*g}mm;overflow:hidden;border:${f.a4?'0.3mm dashed #999':'0'}}
+  .top{display:flex;justify-content:space-between;align-items:center;font-size:${9*g}pt}.top b{font-size:${12*g}pt}
+  .mid{display:flex;justify-content:space-between;align-items:flex-end;border-top:0.5mm solid #000;border-bottom:0.5mm solid #000;padding:${1*g}mm 0}
+  .rm{font-size:${14*g}pt;font-weight:700}.cx{font-size:${20*g}pt;font-weight:800}
+  .rota{font-size:${7.5*g}pt}.bc{flex:1;min-height:0}.bc svg{width:100%;height:100%;display:block}
+  .cd{font-size:${12*g}pt;font-weight:700;text-align:center;letter-spacing:1px}`+
+  (f.a4?`@page{size:A4;margin:0}.folha{display:grid;grid-template-columns:repeat(2,${f.w}mm);grid-auto-rows:${f.h}mm}`
+       :`@page{size:${f.w}mm ${f.h}mm;margin:0}.et{page-break-after:always;break-after:page}.et:last-child{page-break-after:auto;break-after:auto}`);
+  const html=`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Caixas-mãe remessa ${r.id}</title><style>${css}</style></head><body>${f.a4?`<div class="folha">${et.join('')}</div>`:et.join('')}</body></html>`;
+  const fr=document.createElement('iframe');fr.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0';document.body.appendChild(fr);
+  const d=fr.contentWindow.document;d.open();d.write(html);d.close();
+  setTimeout(()=>{fr.contentWindow.focus();fr.contentWindow.print();setTimeout(()=>fr.remove(),60000);},400);
+  log('acao','Imprimiu '+et.length+' etiqueta(s) de caixa-mãe da remessa #'+r.id);
+}
+function modalEtqCaixas(rid,nova){const r=D.remessas.find(x=>x.id===rid);if(!r)return;const tot=+r.volumes||0;
+  const fk=lerPref('tibiis_etqcx','t10050');
+  abrir(`<h2>${nova?'Remessa #'+r.id+' criada ✅':'Etiquetas das caixas-mãe'}</h2>
+  <div class="sub">${nova?'Agora imprima as etiquetas e cole uma em cada caixa-mãe antes de despachar.<br>':''}Remessa #${r.id} · ${esc(transp(r))} · <b>${un(tot)} caixa(s)-mãe</b>. Cada etiqueta tem um código único (ex.: ${codCaixa(r.id,1)}) que é bipado na coleta e na chegada.</div>
+  ${tot?`<div class="tres"><div class="campo"><label>Tamanho</label><select id="ec_f">${Object.entries(FORMATOS_CX).map(([k,f])=>`<option value="${k}" ${k===fk?'selected':''}>${f.nome}</option>`).join('')}</select></div>
+  <div class="campo"><label>Da caixa</label><input id="ec_de" inputmode="numeric" value="1"></div><div class="campo"><label>Até a caixa</label><input id="ec_ate" inputmode="numeric" value="${tot}"></div></div>`
+  :'<div class="warn">Esta remessa não tem quantidade de caixas-mãe. Informe a quantidade primeiro.</div>'}
+  ${podeRemessa()&&r.status==='em_rota'?`<div class="duas"><div class="campo"><label>Quantidade de caixas-mãe</label><input id="ec_q" inputmode="numeric" value="${tot||''}"></div><div class="campo"><label>&nbsp;</label><button id="ec_salvar">Alterar quantidade</button></div></div>`:''}
+  <div class="erro"></div><div class="rodape"><button id="cx">${nova?'Agora não':'Voltar'}</button>${tot?'<button class="primary" id="ok">🏷 Imprimir etiquetas</button>':''}</div>`);
+  $('cx').onclick=()=>modalDetalhe(rid);
+  if($('ec_f'))$('ec_f').onchange=()=>gravarPref('tibiis_etqcx',$('ec_f').value);
+  if($('ok'))$('ok').onclick=()=>{const de=num(val('ec_de'))||1,ate=num(val('ec_ate'))||tot;
+    if(de<1||ate>tot||de>ate){$('modal').querySelector('.erro').textContent='Intervalo entre 1 e '+tot+'.';return;}imprimirCaixas(r,$('ec_f').value,de,ate);};
+  if($('ec_salvar'))$('ec_salvar').onclick=()=>{const q=num(val('ec_q'));if(!q){$('modal').querySelector('.erro').textContent='Informe a quantidade de caixas.';return;}
+    rodar($('ec_salvar'),async()=>{await rpc('definir_volumes',{p_remessa:rid,p_volumes:q});toast('Quantidade de caixas atualizada.');await carregar();modalEtqCaixas(rid);});};
+}
 // ---------- etiquetas do Mercado Livre (anexos da remessa) ----------
 function etqHTML(r){const a=(r.remessa_anexos||[]).slice().sort((x,y)=>x.id-y.id);
   return `<div class="item"><b>🏷 Etiquetas do Mercado Livre</b>
@@ -1311,7 +1357,7 @@ function modalRemessa(){
   <div class="campo"><label>Frete</label><select id="r_transp">${FRETES.map(f=>`<option ${f===lerPref('tibiis_transp',FRETES[0])?'selected':''}>${f}</option>`).join('')}</select></div>
   <div class="tres"><div class="campo"><label>Data de saída</label><input id="r_data" type="date" value="${hoje()}"></div>
   <div class="campo"><label>CT-e / coleta</label><input id="r_cte"></div>
-  <div class="campo"><label>Volumes</label><input id="r_vol" inputmode="numeric"></div></div>
+  <div class="campo"><label>Qtd. de caixas-mãe *</label><input id="r_vol" inputmode="numeric" placeholder="ex.: 8"></div></div>
   ${verCusto()?`<div class="duas"><div class="campo"><label>Valor do frete (R$)</label><input id="r_frete" inputmode="decimal" placeholder="0,00"></div>
   <div class="campo"><label>Buscar produto</label><input id="r_busca" type="search"></div></div>
   ${podeCusto()?`<div class="duas">${campoArqs('r_cte_arq','Conhecimento de frete (CT-e)','application/pdf,image/*,.xml')}${campoArqs('r_pag_arq','Comprovante de pagamento do frete')}</div>`:''}`:`<div class="campo"><label>Buscar produto</label><input id="r_busca" type="search"></div>`}
@@ -1334,13 +1380,14 @@ function modalRemessa(){
   $('ok').onclick=()=>{const {its,exc}=calc();const er=$('modal').querySelector('.erro');
     if(!its.length){er.textContent='Informe a quantidade de pelo menos um produto.';return;}
     if(exc.length){er.textContent='Há quantidades acima do disponível em Cuiabá.';return;}
+    if(!num(val('r_vol'))){er.textContent='Informe a quantidade de caixas-mãe da remessa.';$('r_vol').focus();return;}
     const fr=!verCusto()?null:val('r_frete')?dinheiro(val('r_frete')):0;if(isNaN(fr)){er.textContent='Valor do frete inválido.';return;}
     const tr=$('r_transp').value;
     rodar($('ok'),async()=>{const id=await rpc('criar_remessa',{p_data:val('r_data')||hoje(),p_cte:val('r_cte'),p_volumes:val('r_vol')?num(val('r_vol')):null,p_frete:fr,p_obs:val('r_obs'),p_itens:its.map(x=>({produto_id:x.pid,qtd:x.q}))});
       gravarPref('tibiis_transp',tr);
       const fc=arqsDe('r_cte_arq').slice(),fp=arqsDe('r_pag_arq').slice();
       try{for(const f of fc)await enviarArqFrete(id,'cte',f);for(const f of fp)await enviarArqFrete(id,'pagamento',f);}catch(e){toast('Remessa criada, mas um arquivo não subiu: '+msgErro(e));}try{await rpc('definir_transportadora',{p_remessa:id,p_transportadora:tr});}catch(e){toast('Remessa criada, mas o frete não foi salvo: '+msgErro(e));}
-      toast('Remessa #'+id+' criada.');filtroRem='rota';aba='remessas';await carregar();modalDetalhe(id);});};
+      toast('Remessa #'+id+' criada.');filtroRem='rota';aba='remessas';await carregar();modalEtqCaixas(id,true);});};
 }
 
 // ---------- documentos do frete (CT-e e comprovante de pagamento) ----------
@@ -1436,7 +1483,9 @@ function modalColeta(rid){
   <div class="erro"></div><div class="rodape">${podeColetar()&&r.coleta_data&&r.status==='em_rota'?'<button id="cl_reab">Reabrir coleta</button>':''}${pc?'<button class="primary" id="cl_ok">Concluir coleta</button>':''}<button id="cx">Fechar</button></div>`,true);
   ligarArqs();$('cx').onclick=fechar;
   const er=()=>$('modal').querySelector('.erro');
-  const bipar=async cod=>{cod=String(cod||'').trim();if(!cod)return false;
+  const bipar=async cod=>{cod=String(cod||'').trim().toUpperCase();if(!cod)return false;
+    const m=cod.match(/^TB(\d+)-(\d+)$/);if(m&&+m[1]!==rid){toast('⚠ Esta caixa é da remessa #'+m[1]+', não da #'+rid+'.');return false;}
+    if(m&&r.volumes&&+m[2]>r.volumes){toast('⚠ Caixa '+m[2]+' não existe nesta remessa (são '+r.volumes+').');return false;}
     try{const q=await rpc('bipar_caixa',{p_remessa:rid,p_codigo:cod});try{navigator.vibrate&&navigator.vibrate(60);}catch(e){}
       D.caixas.push({id:-Date.now(),remessa_id:rid,codigo:cod,criado_em:new Date().toISOString()});return q;}catch(e){toast(msgErro(e));return false;}};
   if($('cx_cod')){const c=$('cx_cod');if(window.innerWidth>700)setTimeout(()=>c.focus(),50);
@@ -1472,19 +1521,20 @@ function modalDetalhe(id){log('abriu','Remessa #'+id);
       ${r.status==='recebida'&&i.disp>0&&podeSP()?`<button class="small primary" data-encam="${i.produto_id}" data-q="${i.disp}" data-r="${r.id}">Enviar</button>`:''}</div>${encs}</div>`;}).join('');
   const env=it.reduce((s,i)=>s+i.qtd_enviada,0);
   abrir(`<h2>Remessa #${r.id} ${badgeRem(r.status)}</h2>
-  <div class="sub">Saída ${fd(r.data_saida)} · frete <b>${esc(transp(r))}</b>${podeRemessa()&&r.status==='em_rota'?' <button class="link" id="trp">alterar</button>':''}${r.cte?' · CT-e '+esc(r.cte):''}${r.volumes?' · '+un(r.volumes)+' volume(s)':''} · ${un(env)} un.${nomeDe(r.criado_por)?' · por '+esc(nomeDe(r.criado_por)):''}
+  <div class="sub">Saída ${fd(r.data_saida)} · frete <b>${esc(transp(r))}</b>${podeRemessa()&&r.status==='em_rota'?' <button class="link" id="trp">alterar</button>':''}${r.cte?' · CT-e '+esc(r.cte):''}${r.volumes?' · <b>'+un(r.volumes)+' caixa(s)-mãe</b>':' · <span class="warn">sem qtd. de caixas-mãe</span>'} · ${un(env)} un.${nomeDe(r.criado_por)?' · por '+esc(nomeDe(r.criado_por)):''}
   ${r.status==='recebida'?`<br>Chegou em SP ${fd(r.data_chegada)}${nomeDe(r.recebido_por)?' · confirmado por '+esc(nomeDe(r.recebido_por)):''}${r.obs_chegada?' · '+esc(r.obs_chegada):''}`:''}
   ${r.obs?'<br>Obs.: '+esc(r.obs):''}</div>
   ${freteHTML(r,it)}
   ${ehAereo(r)&&r.status!=='cancelada'?`<div class="item" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div><b>✈️ Coleta aérea</b> ${badgeColeta(r)}<div class="meta">${un(caixasDe(r.id).length)} caixa(s)-mãe bipada(s)${r.volumes?' de '+un(r.volumes):''}${r.coleta_valor!=null&&podeValorColeta()?' · custo da coleta '+brl(r.coleta_valor):podeValorColeta()?' · custo da coleta não lançado':''}</div></div><button class="small primary" id="vcol">Abrir coleta</button></div>`:''}
   ${etqHTML(r)}${linhas}<div class="erro"></div>
   <div class="rodape">${r.status==='em_rota'&&podeCusto()?`<button class="danger" id="canc">Cancelar remessa</button>`:''}
-  <button id="romaneio">Imprimir romaneio</button>${r.status==='recebida'&&podeSP()&&it.some(i=>i.disp>0)?`<button class="primary" id="envtudo">Enviar saldo desta remessa</button>`:''}
+  <button id="etqcx">🏷 Etiquetas das caixas-mãe</button><button id="romaneio">Imprimir romaneio</button>${r.status==='recebida'&&podeSP()&&it.some(i=>i.disp>0)?`<button class="primary" id="envtudo">Enviar saldo desta remessa</button>`:''}
   ${r.status==='em_rota'&&podeSP()?(ehAereo(r)&&!r.coleta_data?`<span class="warn" style="align-self:center">Aéreo: aguardando concluir a coleta</span>`:`<button class="primary" id="cheg">Confirmar recebimento em SP</button>`):''}<button id="cx">Fechar</button></div>`);
   $('cx').onclick=fechar;
   if($('cheg'))$('cheg').onclick=()=>modalChegada(r.id);
   if($('frt'))$('frt').onclick=()=>modalLancarFrete(r);
   if($('vcol'))$('vcol').onclick=()=>modalColeta(r.id);
+  $('etqcx').onclick=()=>modalEtqCaixas(r.id);
   $('modal').querySelectorAll('[data-fra]').forEach(b=>b.onclick=()=>abrirArqFrete(+b.dataset.fra));
   $('modal').querySelectorAll('[data-frd]').forEach(b=>b.onclick=()=>{const x=(D.freteAnexos||[]).find(y=>y.id===+b.dataset.frd);
     confirmar('Remover o arquivo?','"'+x.nome+'" será apagado da remessa #'+r.id+'.','Remover',async()=>{const {data,error}=await sb.from('frete_anexos').delete().eq('id',x.id).select('id');if(error)throw error;if(!data||!data.length)throw new Error('Sem permissão para remover.');
