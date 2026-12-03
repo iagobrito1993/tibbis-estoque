@@ -502,27 +502,44 @@ function abaMovSP(){
 function modalNovoEnvio(pre,voltar){
   if(D.enviosOk===false){toast('Os envios ainda não foram ativados no banco de dados.');return;}
   pre=pre||{};const m=estoqueSP();
-  const lst=Object.values(m).filter(x=>x.dep>0).map(x=>({...x,p:produto(x.pid)})).sort((a,b)=>(b.pid in pre)-(a.pid in pre)||a.p.nome.localeCompare(b.p.nome));
   const ult=lerPref('tibiis_envio','{}');let u={};try{u=JSON.parse(ult);}catch(e){}
-  abrir(`<h2>Novo envio do depósito SP</h2><div class="sub">Escolha para onde vai, informe a quantidade de cada produto e anexe o comprovante.</div>
+  abrir(`<h2>Novo envio do depósito SP</h2><div class="sub">Escolha para onde vai, lance os produtos um a um e anexe o comprovante.</div>
   <div class="duas"><div class="campo"><label>Modalidade</label><select id="v_mod">${MODALIDADES.map(x=>`<option ${x===(u.mod||'Full')?'selected':''}>${x}</option>`).join('')}</select></div>
   <div class="campo"><label>Canal</label><select id="v_canal">${CANAIS.map(x=>`<option ${x===u.canal?'selected':''}>${x}</option>`).join('')}</select></div></div>
   <div class="duas"><div class="campo"><label>Conta</label><select id="v_conta">${CONTAS.map(x=>`<option ${x===u.conta?'selected':''}>${x}</option>`).join('')}</select></div>
   <div class="campo"><label>Data</label><input id="v_data" type="date" value="${hoje()}"></div></div>
   <div class="duas"><div class="campo"><label>Nº do envio / agendamento / coleta</label><input id="v_num"></div>
   <div class="campo"><label>Observação</label><input id="v_obs"></div></div>
-  <div class="campo"><label>Produtos (${lst.length} com saldo em SP)</label><input id="v_busca" type="search" placeholder="Filtrar por nome ou SKU/EAN…"></div>
-  <div class="tab" style="max-height:340px;overflow:auto">${lst.length?lst.map(x=>`<div class="lin" data-vl="${esc((x.p.nome+' '+(x.p.sku||'')).toLowerCase())}"><div class="pinfo">${foto(x.p,1)}<div>${esc(x.p.nome)}<div class="meta">${x.p.sku?esc(x.p.sku)+' · ':''}<b>${un(x.dep)}</b> no depósito</div></div></div>
-    <input data-vq="${x.pid}" data-max="${x.dep}" inputmode="numeric" placeholder="0" value="${pre[x.pid]||''}"></div>`).join(''):'<div class="lin">Nenhum produto com saldo no depósito SP.</div>'}</div>
+  <div class="campo"><label>Lançar produto (nome, SKU ou EAN — pode usar o leitor de código)</label><div style="position:relative"><input id="v_busca" type="search" autocomplete="off" placeholder="Digite ou bipe o código e tecle Enter…"><div id="v_sug" class="tab hidden" style="background:#fff;position:absolute;left:0;right:0;top:100%;z-index:5;max-height:300px;overflow:auto;box-shadow:0 8px 24px rgba(0,0,0,.12)"></div></div></div>
+  <div class="scroll"><table class="planilha" id="v_tab"></table></div>
   <div class="total" id="v_tot"></div>
   <div class="campo" style="margin-top:8px"><label>Comprovante do envio (PDF ou foto)</label><input id="v_arq" type="file" accept="application/pdf,image/*" multiple></div>
   <div class="erro"></div><div class="rodape"><button id="cx">${voltar?'Voltar':'Cancelar'}</button><button class="primary" id="ok">Registrar envio</button></div>`,true);
-  const tot=()=>{let q=0,n=0;$('modal').querySelectorAll('[data-vq]').forEach(i=>{const v=num(i.value);if(v){q+=v;n++;}});$('v_tot').innerHTML=n?`<b>${un(q)}</b> un. em ${n} produto(s)`:'';};tot();
-  $('modal').querySelectorAll('[data-vq]').forEach(i=>i.oninput=tot);
-  $('v_busca').oninput=()=>{const q=$('v_busca').value.trim().toLowerCase();$('modal').querySelectorAll('[data-vl]').forEach(l=>l.classList.toggle('hidden',!!q&&!l.dataset.vl.includes(q)));};
+  const sel=[];Object.entries(pre).forEach(([k,q])=>sel.push({pid:+k,qtd:+q||1}));
+  const saldo=pid=>(m[pid]||{dep:0}).dep;
+  const desenhar=()=>{const t=$('v_tab');
+    if(!sel.length){t.innerHTML='<tr><td class="meta" style="white-space:normal">Nenhum item lançado ainda. Busque o produto acima e tecle Enter ou toque nele para adicionar.</td></tr>';}
+    else t.innerHTML=`<tr><th>#</th><th>Produto</th><th>SKU/EAN</th><th class="n">Saldo SP</th><th class="n">Qtd</th><th></th></tr>`+sel.map((x,i)=>{const p=produto(x.pid),sd=saldo(x.pid),ruim=x.qtd>sd;
+      return `<tr${ruim?' style="background:#fff5f5"':''}><td>${i+1}</td><td style="white-space:normal">${esc(p.nome)}${ruim?`<div class="warn">${sd?'Saldo em SP é só '+un(sd)+' un.':'Sem saldo em SP'}</div>`:''}</td><td>${esc(p.sku||'')}</td><td class="n">${un(sd)}</td>
+      <td class="n"><input data-vq="${i}" inputmode="numeric" value="${x.qtd}" style="width:80px;text-align:right"></td><td><button class="small" data-vrm="${i}">Remover</button></td></tr>`;}).join('');
+    t.querySelectorAll('[data-vq]').forEach(e=>e.oninput=()=>{const x=sel[+e.dataset.vq];x.qtd=num(e.value);const sd=saldo(x.pid),tr=e.closest('tr'),ruim=x.qtd>sd;
+      tr.style.background=ruim?'#fff5f5':'';let w=tr.querySelector('.warn');if(ruim&&!w){w=document.createElement('div');w.className='warn';tr.children[1].appendChild(w);}if(w){if(ruim)w.textContent=sd?'Saldo em SP é só '+un(sd)+' un.':'Sem saldo em SP';else w.remove();}tot();});
+    t.querySelectorAll('[data-vrm]').forEach(b=>b.onclick=()=>{sel.splice(+b.dataset.vrm,1);desenhar();});tot();};
+  const tot=()=>{const q=sel.reduce((s,x)=>s+(x.qtd||0),0);$('v_tot').innerHTML=sel.length?`<b>${un(q)}</b> un. em ${sel.length} item(ns) lançado(s)`:'';};
+  const adicionar=pid=>{const x=sel.find(y=>y.pid===pid);if(x)x.qtd=(x.qtd||0)+1;else sel.push({pid,qtd:1});$('v_busca').value='';$('v_sug').classList.add('hidden');desenhar();$('v_busca').focus();};
+  const achar=q=>{q=q.trim().toLowerCase();if(!q)return [];const d=soDig(q);
+    return D.produtos.filter(p=>(p.nome+' '+(p.sku||'')).toLowerCase().includes(q)||(d.length>=4&&soDig(p.sku).includes(d))).sort((a,b)=>saldo(b.id)-saldo(a.id)||a.nome.localeCompare(b.nome)).slice(0,12);};
+  $('v_busca').oninput=()=>{const r=achar($('v_busca').value),s=$('v_sug');
+    if(!$('v_busca').value.trim()){s.classList.add('hidden');return;}
+    s.innerHTML=r.length?r.map(p=>`<div class="lin click" data-vadd="${p.id}" style="cursor:pointer"><div class="pinfo">${foto(p,1)}<div>${esc(p.nome)}<div class="meta">${p.sku?esc(p.sku)+' · ':''}<b>${un(saldo(p.id))}</b> no depósito SP</div></div></div><button class="small primary">Adicionar</button></div>`).join(''):'<div class="lin meta">Nenhum produto encontrado.</div>';
+    s.classList.remove('hidden');s.querySelectorAll('[data-vadd]').forEach(l=>l.onclick=()=>adicionar(+l.dataset.vadd));};
+  $('v_busca').onkeydown=ev=>{if(ev.key!=='Enter')return;ev.preventDefault();const v=$('v_busca').value.trim();if(!v)return;
+    const exato=D.produtos.find(p=>p.sku&&(p.sku.trim().toLowerCase()===v.toLowerCase()||(soDig(v).length>=8&&soDig(p.sku)===soDig(v))));
+    const r=exato?[exato]:achar(v);if(r.length===1)adicionar(r[0].id);else if(!r.length)toast('Produto não encontrado: '+v);};
+  desenhar();
   $('cx').onclick=()=>voltar?voltar():fechar();
   $('ok').onclick=()=>{const er=$('modal').querySelector('.erro');er.textContent='';
-    const itens=[];let ruim='';$('modal').querySelectorAll('[data-vq]').forEach(i=>{const v=num(i.value);if(!v)return;if(v>+i.dataset.max)ruim=produto(+i.dataset.vq).nome+' tem só '+i.dataset.max+' un. no depósito.';itens.push({produto_id:+i.dataset.vq,qtd:v});});
+    const itens=[];let ruim='';sel.forEach(x=>{if(!x.qtd)return;if(x.qtd>saldo(x.pid))ruim=produto(x.pid).nome+': saldo em SP é '+un(saldo(x.pid))+' un.';itens.push({produto_id:x.pid,qtd:x.qtd});});
     if(ruim){er.textContent=ruim;return;}if(!itens.length){er.textContent='Informe a quantidade de pelo menos um produto.';return;}
     const arqs=[...$('v_arq').files];
     rodar($('ok'),async()=>{const mod=$('v_mod').value,canal=$('v_canal').value,conta=$('v_conta').value;
