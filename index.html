@@ -518,7 +518,7 @@ function modalNovoEnvio(pre,voltar){
   <div class="campo"><label>Lançar produto (nome, SKU ou EAN — pode usar o leitor de código)</label><div style="position:relative"><div style="display:flex;gap:6px"><input id="v_busca" type="search" autocomplete="off" placeholder="Digite ou bipe o código e tecle Enter…"><button class="primary" id="v_cam" type="button" style="white-space:nowrap">📷 Ler código de barras</button></div><div id="v_sug" class="tab hidden" style="background:#fff;margin-top:6px;max-height:320px;overflow:auto;box-shadow:0 8px 24px rgba(0,0,0,.12)"></div></div></div>
   <div class="scroll"><table class="planilha" id="v_tab"></table></div>
   <div class="total" id="v_tot"></div>
-  <div class="campo" style="margin-top:8px"><label>Comprovante do envio (PDF ou foto)</label><input id="v_arq" type="file" accept="application/pdf,image/*" multiple></div>
+  ${campoArqs('v_arq','Comprovante do envio (PDF ou foto)')}
   <div class="erro"></div><div class="rodape"><button id="cx">${voltar?'Voltar':'Cancelar'}</button><button class="primary" id="ok">Registrar envio</button></div>`,true);
   const sel=[];Object.entries(pre).forEach(([k,q])=>sel.push({pid:+k,qtd:+q||1}));
   const saldo=pid=>(m[pid]||{dep:0}).dep;
@@ -546,10 +546,11 @@ function modalNovoEnvio(pre,voltar){
   $('v_cam').onclick=()=>lerCodigoCamera(cod=>{const p=porCodigo(cod);if(!p){toast('Código '+cod+' não cadastrado.');return false;}
     adicionar(p.id,1);const x=sel.find(y=>y.pid===p.id);toast('✓ '+p.nome+' — '+x.qtd+' un.');return p.nome+' — '+x.qtd+' un.';});
   desenhar();
+  ligarArqs();
   $('cx').onclick=()=>voltar?voltar():fechar();
   $('ok').onclick=()=>{const er=$('modal').querySelector('.erro');er.textContent='';
     const itens=[];sel.forEach(x=>{if(x.qtd)itens.push({produto_id:x.pid,qtd:x.qtd});});if(!itens.length){er.textContent='Informe a quantidade de pelo menos um produto.';return;}
-    const arqs=[...$('v_arq').files];
+    const arqs=arqsDe('v_arq').slice();
     rodar($('ok'),async()=>{const mod=$('v_mod').value,canal=$('v_canal').value,conta=$('v_conta').value;
       const id=await rpc('registrar_envio',{p_canal:canal,p_modalidade:mod,p_conta:conta,p_numero:val('v_num'),p_data:val('v_data')||hoje(),p_obs:val('v_obs'),p_itens:itens});
       gravarPref('tibiis_envio',JSON.stringify({mod,canal,conta}));
@@ -1167,6 +1168,19 @@ function modalProduto(pid){
   if($('pf_rem'))$('pf_rem').onclick=()=>rodar($('pf_rem'),async()=>{const ant=p.foto_url;await rpc('definir_foto',{p_produto:pid,p_url:''});apagarFotoAntiga(ant);p.foto_url=null;toast('Foto removida.');render();modalProduto(pid);});
 }
 
+// ---------- campo de vários arquivos (acumula a cada escolha) ----------
+const ARQS={};
+function campoArqs(id,rotulo,accept){ARQS[id]=[];return `<div class="campo"><label>${rotulo}</label><div class="arqs" id="${id}" data-accept="${accept||'application/pdf,image/*'}" style="border:1px dashed var(--line);border-radius:10px;padding:8px"><div class="arqlist"></div>
+  <button type="button" class="small primary" data-arqadd="${id}">📎 Adicionar arquivo</button> <span class="meta">pode adicionar quantos precisar</span></div></div>`;}
+function arqsDe(id){return ARQS[id]||[];}
+function desenharArqs(id){const box=$(id);if(!box)return;const l=ARQS[id]||[];
+  box.querySelector('.arqlist').innerHTML=l.map((f,i)=>`<div class="enc" style="margin:0 0 6px"><span>📄 ${esc(f.name)} · ${f.size<1048576?Math.max(1,Math.round(f.size/1024))+' KB':(f.size/1048576).toFixed(1)+' MB'}</span><button type="button" class="small" data-arqrm="${i}">Remover</button></div>`).join('');
+  box.querySelectorAll('[data-arqrm]').forEach(b=>b.onclick=()=>{l.splice(+b.dataset.arqrm,1);desenharArqs(id);});
+  const ad=box.querySelector('[data-arqadd]');ad.textContent=l.length?'📎 Adicionar mais um arquivo':'📎 Adicionar arquivo';}
+function ligarArqs(){$('modal').querySelectorAll('[data-arqadd]').forEach(b=>b.onclick=()=>{const id=b.dataset.arqadd,box=$(id);
+  const i=document.createElement('input');i.type='file';i.accept=box.dataset.accept;i.multiple=true;i.style.display='none';document.body.appendChild(i);
+  i.onchange=()=>{(ARQS[id]=ARQS[id]||[]).push(...i.files);i.remove();desenharArqs(id);};i.click();});}
+
 // ---------- leitor de código de barras pela câmera ----------
 let _zx=null;
 function carregarZXing(){if(window.ZXing)return Promise.resolve();if(_zx)return _zx;
@@ -1294,8 +1308,7 @@ function modalRemessa(){
   <div class="campo"><label>Volumes</label><input id="r_vol" inputmode="numeric"></div></div>
   ${verCusto()?`<div class="duas"><div class="campo"><label>Valor do frete (R$)</label><input id="r_frete" inputmode="decimal" placeholder="0,00"></div>
   <div class="campo"><label>Buscar produto</label><input id="r_busca" type="search"></div></div>
-  ${podeCusto()?`<div class="duas"><div class="campo"><label>Conhecimento de frete (CT-e) — pode escolher vários arquivos</label><input id="r_cte_arq" type="file" accept="application/pdf,image/*,.xml" multiple></div>
-  <div class="campo"><label>Comprovante(s) de pagamento do frete — pode escolher vários</label><input id="r_pag_arq" type="file" accept="application/pdf,image/*" multiple></div></div>`:''}`:`<div class="campo"><label>Buscar produto</label><input id="r_busca" type="search"></div>`}
+  ${podeCusto()?`<div class="duas">${campoArqs('r_cte_arq','Conhecimento de frete (CT-e)','application/pdf,image/*,.xml')}${campoArqs('r_pag_arq','Comprovante de pagamento do frete')}</div>`:''}`:`<div class="campo"><label>Buscar produto</label><input id="r_busca" type="search"></div>`}
   <div class="tab rolar">${ps.map(p=>`<div class="lin" data-lin="${p.id}" data-nome="${esc((p.nome+' '+(p.sku||'')).toLowerCase())}"><div class="pinfo">${foto(p,1)}<div><div>${esc(p.nome)}</div>
     <div class="meta">Disponível ${un(p.c.qtd_cuiaba)}${verCusto()?` · custo ${brl(p.c.custo_medio,4)} <span data-csp="${p.id}"></span>`:''}</div></div></div>
     <input data-q="${p.id}" data-max="${p.c.qtd_cuiaba}" data-c="${verCusto()?p.c.custo_medio:0}" inputmode="numeric" placeholder="0"></div>`).join('')}</div>
@@ -1310,6 +1323,7 @@ function modalRemessa(){
     $('r_tot').innerHTML=tot?`<b>${un(tot)} unidades</b> em ${its.length} produto(s)${verCusto()?` · Frete ${brl(fr)} ÷ ${un(tot)} = <b>${brl(fu,4)} por unidade</b>`:''}${exc.length?'<div class="warn">Quantidade acima do disponível em '+exc.length+' produto(s).</div>':''}`:'Nenhum produto selecionado.';
     return {its,exc};};
   $('modal').addEventListener('input',e=>{if(e.target.id==='r_busca'){const q=e.target.value.toLowerCase();$('modal').querySelectorAll('[data-lin]').forEach(l=>l.classList.toggle('hidden',!!q&&!l.dataset.nome.includes(q)));}else calc();});
+  ligarArqs();
   $('cx').onclick=fechar;
   $('ok').onclick=()=>{const {its,exc}=calc();const er=$('modal').querySelector('.erro');
     if(!its.length){er.textContent='Informe a quantidade de pelo menos um produto.';return;}
@@ -1318,7 +1332,7 @@ function modalRemessa(){
     const tr=$('r_transp').value;
     rodar($('ok'),async()=>{const id=await rpc('criar_remessa',{p_data:val('r_data')||hoje(),p_cte:val('r_cte'),p_volumes:val('r_vol')?num(val('r_vol')):null,p_frete:fr,p_obs:val('r_obs'),p_itens:its.map(x=>({produto_id:x.pid,qtd:x.q}))});
       gravarPref('tibiis_transp',tr);
-      const fc=$('r_cte_arq')?[...$('r_cte_arq').files]:[],fp=$('r_pag_arq')?[...$('r_pag_arq').files]:[];
+      const fc=arqsDe('r_cte_arq').slice(),fp=arqsDe('r_pag_arq').slice();
       try{for(const f of fc)await enviarArqFrete(id,'cte',f);for(const f of fp)await enviarArqFrete(id,'pagamento',f);}catch(e){toast('Remessa criada, mas um arquivo não subiu: '+msgErro(e));}try{await rpc('definir_transportadora',{p_remessa:id,p_transportadora:tr});}catch(e){toast('Remessa criada, mas o frete não foi salvo: '+msgErro(e));}
       toast('Remessa #'+id+' criada.');filtroRem='rota';aba='remessas';await carregar();modalDetalhe(id);});};
 }
@@ -1358,11 +1372,12 @@ function freteHTML(r,it){if(!verCusto())return '';
 function modalLancarFrete(r){const c=um(r.remessas_custo),a=anexosFrete(r.id),tem=t=>a.some(x=>x.tipo===t);
   abrir(`<h2>Frete da remessa #${r.id}</h2><div class="sub">${esc(transp(r))}. O valor é dividido por unidade e somado ao custo de cada produto que chega em SP.</div>
     <div class="campo"><label>Valor do frete (R$)</label><input id="f_v" inputmode="decimal" placeholder="0,00" value="${c&&Number(c.frete)?String(c.frete).replace('.',','):''}"></div>
-    <div class="campo"><label>Conhecimento de frete (CT-e) ${tem('cte')?'— já anexado; pode incluir mais':'*'} · pode escolher vários arquivos</label><input id="f_cte" type="file" accept="application/pdf,image/*,.xml" multiple></div>
-    <div class="campo"><label>Comprovante de pagamento ${tem('pagamento')?'— já anexado; pode incluir mais':'*'} · pode escolher vários arquivos</label><input id="f_pag" type="file" accept="application/pdf,image/*" multiple></div>
+    ${campoArqs('f_cte','Conhecimento de frete (CT-e) '+(tem('cte')?'— já anexado; pode incluir mais':'*'),'application/pdf,image/*,.xml')}
+    ${campoArqs('f_pag','Comprovante de pagamento '+(tem('pagamento')?'— já anexado; pode incluir mais':'*'))}
     <div class="erro"></div><div class="rodape"><button id="cx">Voltar</button><button class="primary" id="ok">Salvar frete</button></div>`);
+  ligarArqs();
   $('cx').onclick=()=>modalDetalhe(r.id);
-  $('ok').onclick=()=>{const er=$('modal').querySelector('.erro'),v=dinheiro(val('f_v'));const fc=[...$('f_cte').files],fp=[...$('f_pag').files];
+  $('ok').onclick=()=>{const er=$('modal').querySelector('.erro'),v=dinheiro(val('f_v'));const fc=arqsDe('f_cte').slice(),fp=arqsDe('f_pag').slice();
     if(isNaN(v)||v<0){er.textContent='Valor do frete inválido.';return;}
     if(!fc.length&&!tem('cte')){er.textContent='Anexe o arquivo do conhecimento de frete (CT-e).';return;}
     if(!fp.length&&!tem('pagamento')){er.textContent='Anexe o comprovante de pagamento do frete.';return;}
