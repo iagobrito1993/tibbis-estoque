@@ -266,7 +266,7 @@ function msgErro(e){const m=(e&&(e.message||e.error_description))||'Erro inesper
   if(/exceeded the maximum allowed size|Payload too large/i.test(m))return 'A foto é grande demais. Tente outra.';
   if(/Failed to fetch|NetworkError/i.test(m))return 'Sem conexão com a internet. Tente de novo.';
   return m;}
-const NOMES_ACAO={registrar_entrada:'Registrou entrada de mercadoria',criar_remessa:'Criou remessa para SP',definir_frete:'Lançou frete da remessa',cancelar_remessa:'Cancelou remessa',confirmar_chegada:'Confirmou chegada em SP',encaminhar:'Encaminhou mercadoria',registrar_envio:'Registrou envio do depósito SP',definir_transportadora:'Definiu o frete da remessa',bipar_caixa:'Bipou caixa-mãe na coleta',definir_volumes:'Alterou quantidade de caixas-mãe',remover_caixa:'Removeu caixa da coleta',concluir_coleta:'Concluiu coleta aérea',reabrir_coleta:'Reabriu coleta aérea',definir_coleta_valor:'Lançou custo da coleta',desfazer_envio:'Desfez envio do depósito SP',desfazer_encaminhamento:'Desfez encaminhamento',salvar_nota:'Salvou nota fiscal',entrada_por_nota:'Deu entrada por nota fiscal (XML)',marcar_boleto:'Alterou boleto',excluir_nota:'Excluiu nota',definir_papel:'Alterou acesso de usuário',salvar_whatsapp:'Alterou configuração do WhatsApp',definir_foto:'Anexou/alterou foto de produto',testar_whatsapp:'Testou WhatsApp',ativar_numero:'Ativou número WhatsApp',zerar_tudo:'Zerou o sistema'};
+const NOMES_ACAO={registrar_entrada:'Registrou entrada de mercadoria',criar_remessa:'Criou remessa para SP',definir_frete:'Lançou frete da remessa',cancelar_remessa:'Cancelou remessa',confirmar_chegada:'Confirmou chegada em SP',encaminhar:'Encaminhou mercadoria',registrar_envio:'Registrou envio do depósito SP',definir_transportadora:'Definiu o frete da remessa',bipar_caixa:'Bipou caixa-mãe na coleta',definir_volumes:'Alterou quantidade de caixas-mãe',remover_caixa:'Removeu caixa da coleta',concluir_coleta:'Concluiu coleta aérea',reabrir_coleta:'Reabriu coleta aérea',definir_coleta_valor:'Lançou custo da coleta',salvar_obs_coleta:'Salvou observação da coleta',desfazer_envio:'Desfez envio do depósito SP',desfazer_encaminhamento:'Desfez encaminhamento',salvar_nota:'Salvou nota fiscal',entrada_por_nota:'Deu entrada por nota fiscal (XML)',marcar_boleto:'Alterou boleto',excluir_nota:'Excluiu nota',definir_papel:'Alterou acesso de usuário',salvar_whatsapp:'Alterou configuração do WhatsApp',definir_foto:'Anexou/alterou foto de produto',testar_whatsapp:'Testou WhatsApp',ativar_numero:'Ativou número WhatsApp',zerar_tudo:'Zerou o sistema'};
 function log(ev,d){try{sb.rpc('registrar_acesso',{p_evento:ev,p_detalhe:d==null?null:String(d).slice(0,300)}).then(()=>{},()=>{});}catch(e){}}
 async function rpc(fn,args){const {data,error}=await sb.rpc(fn,args);if(error)throw error;log('acao',NOMES_ACAO[fn]||fn);return data;}
 
@@ -1059,7 +1059,7 @@ function abaUsuarios(){
     <div><select data-papel="${p.user_id}" style="min-width:150px">
       <option value="">Sem acesso</option>${Object.entries(PAPEIS).map(([k,l])=>`<option value="${k}" ${p.papel===k?'selected':''}>${l}</option>`).join('')}
     </select></div></div>`).join('')}</div>
-  <div class="meta" style="margin-top:10px"><b>Administrador:</b> vê e faz tudo. <b>Coleta aérea:</b> vê só a aba Coleta aérea, bipa as caixas-mãe das remessas Gollog e lança o custo da coleta com comprovante. <b>Cuiabá:</b> entradas, custo médio, remessas e fotos dos produtos. <b>São Paulo:</b> vê as remessas e as quantidades, confirma a chegada, encaminha e anexa fotos. Não vê custo, frete nem NF. <b>Sócio:</b> vê tudo, não altera nada.</div>`;
+  <div class="meta" style="margin-top:10px"><b>Administrador:</b> vê e faz tudo. <b>Coleta aérea:</b> vê só as coletas das remessas Gollog, bipa as caixas-mãe e registra observação e fotos. Não vê custo. <b>Cuiabá:</b> entradas, custo médio, remessas e fotos dos produtos. <b>São Paulo:</b> vê as remessas e as quantidades, confirma a chegada, encaminha e anexa fotos. Não vê custo, frete nem NF. <b>Sócio:</b> vê tudo, não altera nada.</div>`;
 }
 
 let filtroAc='';
@@ -1385,7 +1385,7 @@ function modalRemessa(){
 }
 
 // ---------- documentos do frete (CT-e e comprovante de pagamento) ----------
-const TIPOS_FRETE={cte:'Conhecimento de frete (CT-e)',pagamento:'Comprovante de pagamento',coleta:'Comprovante da coleta'};
+const TIPOS_FRETE={cte:'Conhecimento de frete (CT-e)',pagamento:'Comprovante de pagamento',coleta:'Comprovante da coleta',coleta_foto:'Foto da coleta'};
 function anexosFrete(rid){return (D.freteAnexos||[]).filter(a=>a.remessa_id===rid);}
 function pendFrete(r){if(!verCusto()||r.status==='cancelada')return [];const a=anexosFrete(r.id),c=um(r.remessas_custo),p=[];
   if(!c||!Number(c.frete))p.push('valor do frete');if(!a.some(x=>x.tipo==='cte'))p.push('CT-e');if(!a.some(x=>x.tipo==='pagamento'))p.push('comprovante de pagamento');
@@ -1436,7 +1436,7 @@ function modalLancarFrete(r){const c=um(r.remessas_custo),a=anexosFrete(r.id),te
 // ---------- coleta aérea (Gollog → depósito SP) ----------
 function ehAereo(r){return /gollog|a[ée]reo/i.test(transp(r));}
 function podeColetar(){return perfil&&['admin','coleta'].includes(perfil.papel);}
-function podeValorColeta(){return perfil&&['admin','cuiaba','coleta'].includes(perfil.papel);}
+function podeValorColeta(){return perfil&&['admin','cuiaba'].includes(perfil.papel);}
 function verColeta(){return perfil&&['admin','cuiaba','sp','socio','coleta'].includes(perfil.papel);}
 function caixasDe(rid){return (D.caixas||[]).filter(c=>c.remessa_id===rid);}
 function badgeColeta(r){if(!ehAereo(r)||r.status==='cancelada')return '';const n=caixasDe(r.id).length;
@@ -1460,9 +1460,10 @@ function modalColeta(rid){
   const r=D.remessas.find(x=>x.id===rid);if(!r)return;log('abriu','Coleta da remessa #'+rid);
   const cx=caixasDe(rid).slice().sort((a,b)=>b.id-a.id),n=cx.length,aberta=r.status==='em_rota'&&!r.coleta_data,pc=podeColetar()&&aberta;
   const anx=anexosFrete(rid).filter(a=>a.tipo==='coleta'),pv=podeValorColeta()&&r.status!=='cancelada';
+  const fotos=anexosFrete(rid).filter(a=>a.tipo==='coleta_foto'),po=podeColetar()&&r.status!=='cancelada';
   abrir(`<h2>Coleta aérea — Remessa #${r.id} ${badgeColeta(r)}</h2>
   <div class="sub">${esc(transp(r))} · saída de Cuiabá ${fd(r.data_saida)}${r.cte?' · CT-e '+esc(r.cte):''}${r.volumes?' · <b>'+un(r.volumes)+' caixa(s) esperada(s)</b>':''}
-  ${r.coleta_data?`<br>Coleta concluída em ${fd(r.coleta_data)}${nomeDe(r.coleta_por)?' por '+esc(nomeDe(r.coleta_por)):''}${r.coleta_obs?' · '+esc(r.coleta_obs):''}`:''}</div>
+  ${r.coleta_data?`<br>Coleta concluída em ${fd(r.coleta_data)}${nomeDe(r.coleta_por)?' por '+esc(nomeDe(r.coleta_por)):''}`:''}</div>
   <div class="total" style="font-size:18px">Caixas-mãe bipadas: <b>${un(n)}</b>${r.volumes?' de '+un(r.volumes):''}${r.volumes&&n===r.volumes?' ✅':''}</div>
   ${pc?`<div class="campo"><label>Bipar caixa-mãe (leitor ou digite o código e tecle Enter)</label><div style="display:flex;gap:6px"><input id="cx_cod" autocomplete="off" placeholder="Código da etiqueta da caixa">
     <button class="primary" id="cx_cam" type="button" style="white-space:nowrap">📷 Câmera</button></div>
@@ -1473,7 +1474,12 @@ function modalColeta(rid){
     ${anx.length?anx.map(x=>`<div class="enc"><span>📄 ${esc(x.nome)} · ${fts(x.criado_em)}</span><span><button class="small" data-fra="${x.id}">Abrir</button>${pv?` <button class="small" data-frd="${x.id}">Remover</button>`:''}</span></div>`).join(''):'<div class="warn">⚠ Comprovante da coleta não anexado</div>'}
     ${pv?`<div class="duas" style="margin-top:8px"><div class="campo"><label>Valor da coleta (R$)</label><input id="cv_v" inputmode="decimal" placeholder="0,00" value="${r.coleta_valor!=null?String(r.coleta_valor).replace('.',','):''}"></div><div></div></div>
     ${campoArqs('cv_arq','Comprovante / recibo da coleta')}<button class="small primary" id="cv_ok">Salvar custo da coleta</button>`:''}</div>`:''}
-  ${pc?`<div class="duas" style="margin-top:10px"><div class="campo"><label>Data da coleta</label><input id="cl_data" type="date" value="${hoje()}"></div><div class="campo"><label>Observação</label><input id="cl_obs" placeholder="avarias, faltas…"></div></div>`:''}
+  <div class="item" style="margin-top:10px"><b>📝 Observação e fotos</b>
+    ${po?`<div class="campo" style="margin-top:6px"><label>Observação <span style="font-weight:400;color:var(--mut)">(opcional)</span></label><textarea id="cl_obs" rows="3" placeholder="Avarias, caixas faltando, atraso, qualquer ocorrência…">${esc(r.coleta_obs||'')}</textarea></div>`
+      :`<div class="meta">${r.coleta_obs?esc(r.coleta_obs):'Sem observação.'}</div>`}
+    ${fotos.length?fotos.map(x=>`<div class="enc"><span>📷 ${esc(x.nome)} · ${fts(x.criado_em)}${nomeDe(x.criado_por)?' · '+esc(nomeDe(x.criado_por)):''}</span><span><button class="small" data-fra="${x.id}">Abrir</button>${po?` <button class="small" data-frd="${x.id}">Remover</button>`:''}</span></div>`).join(''):(po?'':'<div class="meta">Sem fotos.</div>')}
+    ${po?`${campoArqs('cl_fotos','Fotos <span style="font-weight:400;color:var(--mut)">(opcional — pode tirar pela câmera)</span>','image/*')}<button class="small" id="cl_salvobs">Salvar observação e fotos</button>`:''}</div>
+  ${pc?`<div class="duas" style="margin-top:10px"><div class="campo"><label>Data da coleta</label><input id="cl_data" type="date" value="${hoje()}"></div><div></div></div>`:''}
   <div class="erro"></div><div class="rodape">${podeColetar()&&r.coleta_data&&r.status==='em_rota'?'<button id="cl_reab">Reabrir coleta</button>':''}${pc?'<button class="primary" id="cl_ok">Concluir coleta</button>':''}<button id="cx">Fechar</button></div>`,true);
   ligarArqs();$('cx').onclick=fechar;
   const er=()=>$('modal').querySelector('.erro');
@@ -1496,9 +1502,13 @@ function modalColeta(rid){
     if(!fs.length&&!anx.length){er().textContent='Anexe o comprovante da coleta.';return;}
     rodar($('cv_ok'),async()=>{await rpc('definir_coleta_valor',{p_remessa:rid,p_valor:v});for(const f of fs)await enviarArqFrete(rid,'coleta',f);
       toast('Custo da coleta salvo.');await carregar();modalColeta(rid);});};
+  const enviarFotos=async fs=>{for(const f of fs)await enviarArqFrete(rid,'coleta_foto',f);};
+  if($('cl_salvobs'))$('cl_salvobs').onclick=()=>{const fs=arqsDe('cl_fotos').slice();
+    rodar($('cl_salvobs'),async()=>{await rpc('salvar_obs_coleta',{p_remessa:rid,p_obs:val('cl_obs')});await enviarFotos(fs);
+      toast(fs.length?'Observação e '+fs.length+' foto(s) salvas.':'Observação salva.');await carregar();modalColeta(rid);});};
   if($('cl_ok'))$('cl_ok').onclick=()=>{const vol=r.volumes,nn=caixasDe(rid).length;
-    const fim=()=>rodar($('cl_ok'),async()=>{await rpc('concluir_coleta',{p_remessa:rid,p_data:val('cl_data')||hoje(),p_obs:val('cl_obs')});toast('Coleta concluída.');await carregar();modalColeta(rid);});
-    if(vol&&nn!==vol){const obs=val('cl_obs'),dt=val('cl_data');confirmar('Quantidade diferente do esperado','Foram bipadas '+nn+' caixa(s), mas a remessa tem '+vol+'. Concluir assim mesmo?','Concluir coleta',async()=>{await rpc('concluir_coleta',{p_remessa:rid,p_data:dt||hoje(),p_obs:obs});toast('Coleta concluída.');await carregar();});}
+    const fim=()=>rodar($('cl_ok'),async()=>{const fs=arqsDe('cl_fotos').slice();await rpc('concluir_coleta',{p_remessa:rid,p_data:val('cl_data')||hoje(),p_obs:val('cl_obs')});await enviarFotos(fs);toast('Coleta concluída.');await carregar();modalColeta(rid);});
+    if(vol&&nn!==vol){const obs=val('cl_obs'),dt=val('cl_data'),fs=arqsDe('cl_fotos').slice();confirmar('Quantidade diferente do esperado','Foram bipadas '+nn+' caixa(s), mas a remessa tem '+vol+'. Concluir assim mesmo?','Concluir coleta',async()=>{await rpc('concluir_coleta',{p_remessa:rid,p_data:dt||hoje(),p_obs:obs});await enviarFotos(fs);toast('Coleta concluída.');await carregar();});}
     else fim();};
   if($('cl_reab'))$('cl_reab').onclick=()=>rodar($('cl_reab'),async()=>{await rpc('reabrir_coleta',{p_remessa:rid});await carregar();modalColeta(rid);});
 }
