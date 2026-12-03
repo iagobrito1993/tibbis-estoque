@@ -334,7 +334,7 @@ async function carregarPerfil(){
   if(error){$('app').innerHTML=`<div class="login"><img class="logo" src="tibiismania-logo.jpg" alt="Tibii's"><h1>Tibiis Estoque</h1><p class="erro">Não foi possível carregar seu acesso. Tente recarregar a página.</p></div>`;return;}
   perfil=data;
   if(!perfil||!perfil.papel)return telaPendente();
-  if(!aba)aba=perfil.papel==='sp'?'remessas':perfil.papel==='coleta'?'coleta':'cuiaba';
+  if(!aba)aba=perfil.papel==='sp'||perfil.papel==='coleta'?'remessas':'cuiaba';
   if(!window._logou){window._logou=1;log('entrou','Entrou no sistema');}
   await carregar();
 }
@@ -374,9 +374,9 @@ function itensRem(r){return (r.remessa_itens||[]).map(i=>{const enc=(i.encaminha
 // ---------- tela principal ----------
 function abasDoPapel(){
   const a=[];
-  if(perfil.papel==='coleta')return [['coleta','Coleta aérea']];
+  if(perfil.papel==='coleta')return [['remessas','Remessas']];
   if(verEstoqueCuiaba())a.push(['cuiaba','Estoque Cuiabá']);
-  a.push(['remessas','Remessas']);a.push(['coleta','Coleta aérea']);a.push(['sp','Estoque SP']);
+  a.push(['remessas','Remessas']);a.push(['sp','Estoque SP']);
   if(verCusto()){a.push(['entradas','Entradas']);a.push(['notas','Notas e boletos']);}
   if(ehAdmin()){a.push(['usuarios','Usuários']);a.push(['acessos','Acessos']);a.push(['whatsapp','WhatsApp']);}
   return a;
@@ -411,13 +411,17 @@ function abaCuiaba(){
     :`<div class="vazio">${D.produtos.length?'Nada encontrado.':'Nenhum produto ainda. Toque em <b>+ Entrada</b> quando a mercadoria chegar na Tibiis.'}</div>`}</div>`;
 }
 
+function emColeta(r){return r.status==='em_rota'&&ehAereo(r)&&(r.coleta_data||caixasDe(r.id).length>0);}
 function abaRemessas(){
-  const f={rota:r=>r.status==='em_rota',rec:r=>r.status==='recebida',todas:()=>true}[filtroRem];
-  const lst=D.remessas.filter(f).filter(r=>bate('#'+r.id,r.cte,transp(r),...itensRem(r).map(i=>produto(i.produto_id).nome+' '+(produto(i.produto_id).sku||''))));
-  const cont={rota:D.remessas.filter(r=>r.status==='em_rota').length,rec:D.remessas.filter(r=>r.status==='recebida').length};
+  const so=perfil.papel==='coleta'?(r=>ehAereo(r)):(()=>true);
+  if(!['rota','col','rec','todas'].includes(filtroRem))filtroRem='rota';
+  const f={rota:r=>r.status==='em_rota'&&!emColeta(r),col:r=>emColeta(r),rec:r=>r.status==='recebida',todas:()=>true}[filtroRem];
+  const base=D.remessas.filter(so);
+  const lst=base.filter(f).filter(r=>bate('#'+r.id,r.cte,transp(r),...itensRem(r).map(i=>produto(i.produto_id).nome+' '+(produto(i.produto_id).sku||''))));
+  const cont={rota:base.filter(r=>r.status==='em_rota'&&!emColeta(r)).length,col:base.filter(emColeta).length,rec:base.filter(r=>r.status==='recebida').length};
   return barraBusca('Buscar remessa, CT-e ou produto…',podeRemessa()?'<button class="primary" data-act="remessa">+ Nova remessa</button>':'')+
-  `<div class="chips" style="margin-bottom:10px">${[['rota','Em rota ('+cont.rota+')'],['rec','Recebidas ('+cont.rec+')'],['todas','Todas']].map(([k,l])=>`<button class="${filtroRem===k?'on':''}" data-fr="${k}">${l}</button>`).join('')}</div>
-  <div class="lista">${lst.length?lst.map(cardRemessa).join(''):`<div class="vazio">Nenhuma remessa ${filtroRem==='rota'?'em rota':filtroRem==='rec'?'recebida':''}.</div>`}</div>`;
+  `<div class="chips" style="margin-bottom:10px">${[['rota','Em rota ('+cont.rota+')'],['col','✈️ Coleta aérea ('+cont.col+')'],['rec','Recebidas ('+cont.rec+')'],['todas','Todas']].map(([k,l])=>`<button class="${filtroRem===k?'on':''}" data-fr="${k}">${l}</button>`).join('')}</div>
+  <div class="lista">${lst.length?lst.map(cardRemessa).join(''):`<div class="vazio">Nenhuma remessa ${filtroRem==='rota'?'em rota':filtroRem==='col'?'em coleta aérea':filtroRem==='rec'?'recebida':''}.</div>`}</div>`;
 }
 function badgeRem(s){return s==='em_rota'?'<span class="badge b-rota">Em rota p/ SP</span>':s==='recebida'?'<span class="badge b-rec">Chegou em SP</span>':'<span class="badge b-can">Cancelada</span>';}
 function cardRemessa(r){
@@ -429,7 +433,7 @@ function cardRemessa(r){
     extra+=disp>0?`<div class="ok">${un(disp)} un. no depósito aguardando encaminhamento</div>`:`<div class="meta">Tudo encaminhado</div>`;}
   if(c&&verCusto()&&Number(c.frete))extra+=`<div class="meta">Frete ${brl(c.frete)} · ${brl(c.frete_unit,4)} por unidade</div>`;
   const pf=pendFrete(r);if(pf.length)extra+=`<div class="warn">⚠ Frete pendente: ${pf.join(', ')}</div>`;
-  return `<div class="card click" data-rem="${r.id}"><div><div class="t">Remessa #${r.id} ${badgeRem(r.status)} ${badgeColeta(r)}</div>
+  return `<div class="card click" ${perfil.papel==='coleta'?`data-col="${r.id}"`:`data-rem="${r.id}"`}><div><div class="t">Remessa #${r.id} ${emColeta(r)?'':badgeRem(r.status)} ${badgeColeta(r)}</div>
     <div class="meta">Saída ${fd(r.data_saida)} · ${esc(transp(r))}${r.cte?' · CT-e '+esc(r.cte):''}${r.volumes?' · '+un(r.volumes)+' vol.':''} · ${it.length} produto(s)${(r.remessa_anexos||[]).length?' · 🏷 etiqueta anexada':''}</div>${extra}</div>
     <div class="dir"><div class="n">${un(env)} un.</div><button class="small">Abrir</button></div></div>`;
 }
@@ -1395,8 +1399,8 @@ function podeValorColeta(){return perfil&&['admin','cuiaba','coleta'].includes(p
 function verColeta(){return perfil&&['admin','cuiaba','sp','socio','coleta'].includes(perfil.papel);}
 function caixasDe(rid){return (D.caixas||[]).filter(c=>c.remessa_id===rid);}
 function badgeColeta(r){if(!ehAereo(r)||r.status==='cancelada')return '';const n=caixasDe(r.id).length;
-  if(r.coleta_data)return `<span class="badge b-rec">Coletada ${fd(r.coleta_data)} · ${n} cx</span>`;
-  if(r.status==='em_rota')return `<span class="badge" style="color:#7c2d12;background:#ffedd5">${n?'Coletando · '+n+' cx':'Aguardando coleta'}</span>`;return '';}
+  if(r.coleta_data)return `<span class="badge b-rec">✈️ Coletada ${fd(r.coleta_data)} · ${n} cx${r.status==='em_rota'?' · aguardando recebimento SP':''}</span>`;
+  if(r.status==='em_rota')return `<span class="badge" style="color:#7c2d12;background:#ffedd5">✈️ ${n?'Coleta aérea · '+n+' cx':'Aéreo · aguardando coleta'}</span>`;return '';}
 let filtroCol='pend';
 function abaColeta(){
   const todas=D.remessas.filter(r=>ehAereo(r)&&r.status!=='cancelada');
@@ -1476,7 +1480,7 @@ function modalDetalhe(id){log('abriu','Remessa #'+id);
   ${etqHTML(r)}${linhas}<div class="erro"></div>
   <div class="rodape">${r.status==='em_rota'&&podeCusto()?`<button class="danger" id="canc">Cancelar remessa</button>`:''}
   <button id="romaneio">Imprimir romaneio</button>${r.status==='recebida'&&podeSP()&&it.some(i=>i.disp>0)?`<button class="primary" id="envtudo">Enviar saldo desta remessa</button>`:''}
-  ${r.status==='em_rota'&&podeSP()?`<button class="primary" id="cheg">Confirmar chegada</button>`:''}<button id="cx">Fechar</button></div>`);
+  ${r.status==='em_rota'&&podeSP()?(ehAereo(r)&&!r.coleta_data?`<span class="warn" style="align-self:center">Aéreo: aguardando concluir a coleta</span>`:`<button class="primary" id="cheg">Confirmar recebimento em SP</button>`):''}<button id="cx">Fechar</button></div>`);
   $('cx').onclick=fechar;
   if($('cheg'))$('cheg').onclick=()=>modalChegada(r.id);
   if($('frt'))$('frt').onclick=()=>modalLancarFrete(r);
