@@ -1294,8 +1294,8 @@ function modalRemessa(){
   <div class="campo"><label>Volumes</label><input id="r_vol" inputmode="numeric"></div></div>
   ${verCusto()?`<div class="duas"><div class="campo"><label>Valor do frete (R$)</label><input id="r_frete" inputmode="decimal" placeholder="0,00"></div>
   <div class="campo"><label>Buscar produto</label><input id="r_busca" type="search"></div></div>
-  ${podeCusto()?`<div class="duas"><div class="campo"><label>Conhecimento de frete (CT-e)</label><input id="r_cte_arq" type="file" accept="application/pdf,image/*,.xml" multiple></div>
-  <div class="campo"><label>Comprovante de pagamento do frete</label><input id="r_pag_arq" type="file" accept="application/pdf,image/*" multiple></div></div>`:''}`:`<div class="campo"><label>Buscar produto</label><input id="r_busca" type="search"></div>`}
+  ${podeCusto()?`<div class="duas"><div class="campo"><label>Conhecimento de frete (CT-e) — pode escolher vários arquivos</label><input id="r_cte_arq" type="file" accept="application/pdf,image/*,.xml" multiple></div>
+  <div class="campo"><label>Comprovante(s) de pagamento do frete — pode escolher vários</label><input id="r_pag_arq" type="file" accept="application/pdf,image/*" multiple></div></div>`:''}`:`<div class="campo"><label>Buscar produto</label><input id="r_busca" type="search"></div>`}
   <div class="tab rolar">${ps.map(p=>`<div class="lin" data-lin="${p.id}" data-nome="${esc((p.nome+' '+(p.sku||'')).toLowerCase())}"><div class="pinfo">${foto(p,1)}<div><div>${esc(p.nome)}</div>
     <div class="meta">Disponível ${un(p.c.qtd_cuiaba)}${verCusto()?` · custo ${brl(p.c.custo_medio,4)} <span data-csp="${p.id}"></span>`:''}</div></div></div>
     <input data-q="${p.id}" data-max="${p.c.qtd_cuiaba}" data-c="${verCusto()?p.c.custo_medio:0}" inputmode="numeric" placeholder="0"></div>`).join('')}</div>
@@ -1346,7 +1346,7 @@ function freteHTML(r,it){if(!verCusto())return '';
   const c=um(r.remessas_custo),a=anexosFrete(r.id),pode=podeCusto()&&r.status!=='cancelada',env=it.reduce((s,i)=>s+i.qtd_enviada,0);
   const bloco=t=>{const l=a.filter(x=>x.tipo===t);return `<div style="margin-top:8px"><div class="meta"><b>${TIPOS_FRETE[t]}</b></div>
     ${l.length?l.map(x=>`<div class="enc"><span>📄 ${esc(x.nome)} · ${fts(x.criado_em)}${nomeDe(x.criado_por)?' · '+esc(nomeDe(x.criado_por)):''}</span><span><button class="small" data-fra="${x.id}">Abrir</button>${pode?` <button class="small" data-frd="${x.id}">Remover</button>`:''}</span></div>`).join(''):'<div class="warn">⚠ Não anexado</div>'}
-    ${pode?`<button class="small" data-fradd="${t}" style="margin-top:4px">📎 Anexar ${t==='cte'?'CT-e':'comprovante'}</button>`:''}</div>`;};
+    ${pode?`<button class="small" data-fradd="${t}" style="margin-top:4px">📎 ${l.length?'Anexar mais':'Anexar'} ${t==='cte'?'CT-e':'comprovante'}</button>`:''}${l.length>1?`<span class="meta"> · ${l.length} arquivos</span>`:''}</div>`;};
   const temFrete=c&&Number(c.frete);
   const tab=temFrete?`<div class="scroll" style="margin-top:8px"><table class="planilha"><tr><th>Produto</th><th class="n">Qtd</th><th class="n">Custo Cuiabá</th><th class="n">Frete/un.</th><th class="n">Custo em SP</th><th class="n">Total SP</th></tr>
     ${it.map(i=>{const p=produto(i.produto_id),k=i.custo;const cc=k?+k.custo_medio_saida:0,fu=k?+k.frete_unit:+c.frete_unit,cs=k?+k.custo_sp:cc+fu;
@@ -1358,8 +1358,8 @@ function freteHTML(r,it){if(!verCusto())return '';
 function modalLancarFrete(r){const c=um(r.remessas_custo),a=anexosFrete(r.id),tem=t=>a.some(x=>x.tipo===t);
   abrir(`<h2>Frete da remessa #${r.id}</h2><div class="sub">${esc(transp(r))}. O valor é dividido por unidade e somado ao custo de cada produto que chega em SP.</div>
     <div class="campo"><label>Valor do frete (R$)</label><input id="f_v" inputmode="decimal" placeholder="0,00" value="${c&&Number(c.frete)?String(c.frete).replace('.',','):''}"></div>
-    <div class="campo"><label>Conhecimento de frete (CT-e) ${tem('cte')?'— já anexado, opcional enviar outro':'*'}</label><input id="f_cte" type="file" accept="application/pdf,image/*,.xml" multiple></div>
-    <div class="campo"><label>Comprovante de pagamento ${tem('pagamento')?'— já anexado, opcional enviar outro':'*'}</label><input id="f_pag" type="file" accept="application/pdf,image/*" multiple></div>
+    <div class="campo"><label>Conhecimento de frete (CT-e) ${tem('cte')?'— já anexado; pode incluir mais':'*'} · pode escolher vários arquivos</label><input id="f_cte" type="file" accept="application/pdf,image/*,.xml" multiple></div>
+    <div class="campo"><label>Comprovante de pagamento ${tem('pagamento')?'— já anexado; pode incluir mais':'*'} · pode escolher vários arquivos</label><input id="f_pag" type="file" accept="application/pdf,image/*" multiple></div>
     <div class="erro"></div><div class="rodape"><button id="cx">Voltar</button><button class="primary" id="ok">Salvar frete</button></div>`);
   $('cx').onclick=()=>modalDetalhe(r.id);
   $('ok').onclick=()=>{const er=$('modal').querySelector('.erro'),v=dinheiro(val('f_v'));const fc=[...$('f_cte').files],fp=[...$('f_pag').files];
