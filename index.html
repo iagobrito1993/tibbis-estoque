@@ -362,11 +362,12 @@ async function carregar(){
     if(pa){const x=await pa;D.acessos=x.data||[];}
     const ev=await sb.from('envios_sp').select('*, envio_anexos(id,nome,caminho,tamanho,criado_por,criado_em), encaminhamentos(id,qtd,item_id,produto_id,obs)').order('id',{ascending:false}).limit(2000);
     D.envios=ev.error?[]:(ev.data||[]);D.enviosOk=!ev.error;
+    {const re=await sb.from('remessa_etiquetas').select('*').order('id').limit(10000);D.remEtq=re.error?[]:(re.data||[]);D.remEtqOk=!re.error;}
     {const pp=await sb.from('envio_preparos').select('*, envio_preparo_itens(*), envio_etiquetas(*)').neq('status','cancelado').order('id',{ascending:false}).limit(1000);D.preparos=pp.error?[]:(pp.data||[]);D.preparosOk=!pp.error;}
     {const cc=await sb.from('coleta_caixas').select('*').order('id').limit(10000);D.caixas=cc.error?[]:(cc.data||[]);}
     if(verCusto()||(perfil&&perfil.papel==='coleta')){const fa=await sb.from('frete_anexos').select('*').order('id').limit(5000);D.freteAnexos=fa.error?[]:(fa.data||[]);}else D.freteAnexos=[];
   }catch(e){console.error(e);toast('Não foi possível atualizar os dados.');}
-  carregando=false;render();
+  carregando=false;render();avisarEtqRemessas();
 }
 setInterval(()=>{if(perfil&&perfil.papel&&$('ov').classList.contains('hidden')&&document.visibilityState==='visible')carregar();},60000);
 setInterval(()=>{if(perfil&&document.visibilityState==='visible')sb.rpc('pulso').then(()=>{},()=>{});},50000);
@@ -392,7 +393,7 @@ function render(){
   $('app').innerHTML=`<div class="topo"><div class="wrap"><div class="marca"><img src="tibiismania-logo.jpg" alt="Tibii's"><div>Tibiis Estoque<small>Cuiabá → Carvalima / Gollog → SP → Full</small></div></div>
     <div class="quem"><span>${esc(perfil.nome||perfil.email)}</span><span class="badge b-pap">${nomePapel(perfil)}</span>
     <button class="small" data-act="atualizar">Atualizar</button><button class="small" data-act="sair">Sair</button></div></div></div>
-    <div class="wrap"><nav class="abas">${abas.map(([k,l])=>`<button class="${aba===k?'on':''}" data-aba="${k}">${l}</button>`).join('')}</nav>${conteudo}</div>`;
+    <div class="wrap"><nav class="abas">${abas.map(([k,l])=>{const n=k==='remessas'?remPendEtq().length:0;return `<button class="${aba===k?'on':''}" data-aba="${k}">${l}${n?` <span class="badge" style="color:#92400e;background:#fef3c7">🏷 ${n}</span>`:''}</button>`;}).join('')}</nav>${bannerEtqRem()}${conteudo}</div>`;
   if(ativo){const b=$('busca');if(b){b.focus();b.setSelectionRange(pos,pos);}}
 }
 function barraBusca(ph,botoes=''){return `<div class="barra"><input id="busca" type="search" placeholder="${ph}" value="${esc(busca)}">${botoes}</div>`;}
@@ -436,6 +437,7 @@ function cardRemessa(r){
     extra+=disp>0?`<div class="ok">${un(disp)} un. no depósito aguardando encaminhamento</div>`:`<div class="meta">Tudo encaminhado</div>`;}
   if(c&&verCusto()&&Number(c.frete))extra+=`<div class="meta">Frete ${brl(c.frete)} · ${brl(c.frete_unit,4)} por unidade</div>`;
   const pf=pendFrete(r);if(pf.length)extra+=`<div class="warn">⚠ Frete pendente: ${pf.join(', ')}</div>`;
+  if(D.remEtqOk&&r.status!=='cancelada'){const pe=pendEtqRem(r),tot=prodsRem(r).length;extra+=pe?`<div class="warn">🏷 Etiquetas pendentes: ${pe} de ${tot} produto(s)</div>`:`<div class="ok">🏷 Etiquetas vinculadas</div>`;}
   return `<div class="card click" ${perfil.papel==='coleta'?`data-col="${r.id}"`:`data-rem="${r.id}"`}><div><div class="t">Remessa #${r.id} ${emColeta(r)?'':badgeRem(r.status)} ${badgeColeta(r)}</div>
     <div class="meta">Saída ${fd(r.data_saida)} · ${esc(transp(r))}${r.cte?' · CT-e '+esc(r.cte):''}${r.volumes?' · '+un(r.volumes)+' cx-mãe':''} · ${it.length} produto(s)${(r.remessa_anexos||[]).length?' · 🏷 etiqueta anexada':''}</div>${extra}</div>
     <div class="dir"><div class="n">${un(env)} un.</div><button class="small">Abrir</button></div></div>`;
@@ -1586,7 +1588,7 @@ function modalRemessa(){
       gravarPref('tibiis_transp',tr);
       const fc=arqsDe('r_cte_arq').slice(),fp=arqsDe('r_pag_arq').slice();
       try{for(const f of fc)await enviarArqFrete(id,'cte',f);for(const f of fp)await enviarArqFrete(id,'pagamento',f);}catch(e){toast('Remessa criada, mas um arquivo não subiu: '+msgErro(e));}try{await rpc('definir_transportadora',{p_remessa:id,p_transportadora:tr});}catch(e){toast('Remessa criada, mas o frete não foi salvo: '+msgErro(e));}
-      toast('Remessa #'+id+' criada.');filtroRem='rota';aba='remessas';await carregar();modalEtqCaixas(id,true);});};
+      toast('Remessa #'+id+' criada. O depósito SP foi avisado para vincular as etiquetas.');filtroRem='rota';aba='remessas';await carregar();modalEtqCaixas(id,true);});};
 }
 
 // ---------- documentos do frete (CT-e e comprovante de pagamento) ----------
@@ -1735,7 +1737,7 @@ function modalDetalhe(id){log('abriu','Remessa #'+id);
   ${r.obs?'<br>Obs.: '+esc(r.obs):''}</div>
   ${freteHTML(r,it)}
   ${ehAereo(r)&&r.status!=='cancelada'?`<div class="item" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div><b>✈️ Coleta aérea</b> ${badgeColeta(r)}<div class="meta">${un(caixasDe(r.id).length)} caixa(s)-mãe bipada(s)${r.volumes?' de '+un(r.volumes):''}${r.coleta_valor!=null&&podeValorColeta()?' · custo da coleta '+brl(r.coleta_valor):podeValorColeta()?' · custo da coleta não lançado':''}</div></div><button class="small primary" id="vcol">Abrir coleta</button></div>`:''}
-  ${etqHTML(r)}${linhas}<div class="erro"></div>
+  ${etqHTML(r)}${blocoEtqRem(r)}${linhas}<div class="erro"></div>
   <div class="rodape">${r.status==='em_rota'&&podeCusto()?`<button class="danger" id="canc">Cancelar remessa</button>`:''}
   <button id="etqcx">🏷 Etiquetas das caixas-mãe</button><button id="romaneio">Imprimir romaneio</button>${r.status==='recebida'&&podeSP()&&it.some(i=>i.disp>0)?`<button class="primary" id="envtudo">Enviar saldo desta remessa</button>`:''}
   ${r.status==='em_rota'&&podeSP()?(ehAereo(r)&&!r.coleta_data?`<span class="warn" style="align-self:center">Aéreo: aguardando concluir a coleta</span>`:`<button class="primary" id="cheg">Confirmar recebimento em SP</button>`):''}<button id="cx">Fechar</button></div>`);
@@ -1744,6 +1746,7 @@ function modalDetalhe(id){log('abriu','Remessa #'+id);
   if($('frt'))$('frt').onclick=()=>modalLancarFrete(r);
   if($('vcol'))$('vcol').onclick=()=>modalColeta(r.id);
   $('etqcx').onclick=()=>modalEtqCaixas(r.id);
+  ligarEtqRem(r);
   $('modal').querySelectorAll('[data-fra]').forEach(b=>b.onclick=()=>abrirArqFrete(+b.dataset.fra));
   $('modal').querySelectorAll('[data-frd]').forEach(b=>b.onclick=()=>{const x=(D.freteAnexos||[]).find(y=>y.id===+b.dataset.frd);
     confirmar('Remover o arquivo?','"'+x.nome+'" será apagado da remessa #'+r.id+'.','Remover',async()=>{const {data,error}=await sb.from('frete_anexos').delete().eq('id',x.id).select('id');if(error)throw error;if(!data||!data.length)throw new Error('Sem permissão para remover.');
@@ -1766,6 +1769,117 @@ function modalDetalhe(id){log('abriu','Remessa #'+id);
   if($('envtudo'))$('envtudo').onclick=()=>{const pre={};it.forEach(i=>{if(i.disp>0)pre[i.produto_id]=(pre[i.produto_id]||0)+i.disp;});modalNovoEnvio(pre,()=>modalDetalhe(r.id));};
   $('modal').querySelectorAll('[data-zoom]').forEach(b=>{if(b.dataset.zoom)b.onclick=()=>ampliar(b.dataset.zoom);});
   $('modal').querySelectorAll('[data-desf]').forEach(b=>b.onclick=()=>rodar(b,async()=>{await rpc('desfazer_encaminhamento',{p_id:+b.dataset.desf});toast('Encaminhamento desfeito.');await carregar();modalDetalhe(+b.dataset.r);}));
+}
+
+// ---------- remessa: etiquetas das plataformas por produto / conta / SKU ----------
+function etqRem(rid){return (D.remEtq||[]).filter(e=>e.remessa_id===rid);}
+function prodsRem(r){const m={};(r.remessa_itens||[]).forEach(i=>{m[i.produto_id]=(m[i.produto_id]||0)+i.qtd_enviada;});
+  return Object.entries(m).map(([pid,q])=>({pid:+pid,qtd:q})).sort((a,b)=>produto(a.pid).nome.localeCompare(produto(b.pid).nome));}
+function statusEtqProd(qtd,etqs){if(!etqs.length)return {ok:false,t:'Sem etiqueta vinculada'};
+  if(etqs.some(e=>!String(e.sku||'').trim()))return {ok:false,t:'SKU da plataforma não informado'};
+  if(etqs.some(e=>!e.caminho&&!e.file))return {ok:false,t:'Etiqueta PDF pendente'};
+  const s=etqs.reduce((a,e)=>a+(e.qtd||0),0);if(s!==qtd)return {ok:false,t:'Soma das etiquetas ('+un(s)+') diferente do enviado ('+un(qtd)+')'};
+  return {ok:true,t:'Etiquetas OK'};}
+function pendEtqRem(r){const es=etqRem(r.id);return prodsRem(r).filter(x=>!statusEtqProd(x.qtd,es.filter(e=>e.produto_id===x.pid)).ok).length;}
+function remPendEtq(){if(!D.remEtqOk||!perfil||!['admin','sp'].includes(perfil.papel))return [];
+  return (D.remessas||[]).filter(r=>r.status!=='cancelada'&&pendEtqRem(r)>0);}
+function bannerEtqRem(){const l=remPendEtq();if(!l.length)return '';
+  const perm=('Notification' in window)&&Notification.permission==='default';
+  return `<div class="item" style="border-left:4px solid #f59e0b;background:#fffbeb;margin-bottom:10px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap">
+    <b>🏷 ${l.length} remessa(s) aguardando etiquetas das plataformas</b>${perm?'<button class="small" data-act="avisosetq">🔔 Ativar avisos no computador</button>':''}</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${l.slice(0,8).map(r=>`<button class="small primary" data-rem="${r.id}">Remessa #${r.id}${nomeDe(r.criado_por)?' · '+esc(nomeDe(r.criado_por)):''} · ${pendEtqRem(r)} produto(s)</button>`).join('')}</div></div>`;}
+function avisarEtqRemessas(){try{const l=remPendEtq();const k='tibiis_rem_etq_avisadas';
+  let vistos=null;try{vistos=JSON.parse(localStorage.getItem(k)||'null');}catch(e){}
+  const ids=l.map(r=>r.id);if(vistos===null){gravarPref(k,JSON.stringify(ids));return;}
+  const novas=l.filter(r=>!vistos.includes(r.id));if(!novas.length)return;
+  gravarPref(k,JSON.stringify([...new Set([...vistos,...ids])].slice(-300)));
+  const txt=novas.length===1?'Remessa #'+novas[0].id+(nomeDe(novas[0].criado_por)?' criada por '+nomeDe(novas[0].criado_por):'')+': anexe as etiquetas de cada produto e conta.':novas.length+' remessas novas aguardando etiquetas.';
+  toast('🏷 '+txt);
+  if(('Notification' in window)&&Notification.permission==='granted'){const n=new Notification('Tibiis Estoque — etiquetas pendentes',{body:txt,tag:'tibiis-rem-'+novas[0].id});n.onclick=()=>{window.focus();aba='remessas';render();modalDetalhe(novas[0].id);n.close();};}
+}catch(e){console.error(e);}}
+
+function blocoEtqRem(r){if(!D.remEtqOk||r.status==='cancelada')return '';
+  const es=etqRem(r.id),ps=prodsRem(r),pe=pendEtqRem(r),pode=podeFoto();
+  return `<div class="item" style="border-left:4px solid ${pe?'#f59e0b':'#22c55e'}"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+    <b>🏷 Etiquetas por produto (plataforma · conta · SKU)</b><span style="display:flex;gap:6px">${es.some(e=>e.caminho)?`<button class="small" id="er_lote">🖨 Imprimir todas (${es.filter(e=>e.caminho).length})</button>`:''}${pode?`<button class="small primary" id="er_edit">${es.length?'Editar etiquetas':'📎 Vincular etiquetas'}</button>`:''}</span></div>
+    <div class="${pe?'warn':'ok'}" style="margin:4px 0">${pe?'⚠ '+pe+' de '+ps.length+' produto(s) com etiqueta pendente':'✓ Todas as etiquetas vinculadas'}</div>
+    ${es.length?`<div class="scroll"><table class="planilha"><tr><th>Produto</th><th>Plataforma</th><th>Conta</th><th>SKU</th><th class="n">Qtd</th><th>PDF</th></tr>${es.slice().sort((a,b)=>produto(a.produto_id).nome.localeCompare(produto(b.produto_id).nome)||a.id-b.id).map(x=>{const q=x.atualizado_por||x.criado_por;
+      return `<tr><td style="white-space:normal">${esc(produto(x.produto_id).nome)}</td><td>${esc(x.plataforma)}</td><td>${esc(x.conta)}</td><td>${esc(x.sku)}</td><td class="n">${un(x.qtd)}</td>
+      <td style="white-space:normal">${x.caminho?`<button class="small" data-erv="${x.id}">Ver</button> <button class="small" data-erb="${x.id}">Baixar</button> <button class="small" data-eri="${x.id}">Imprimir</button>`:'<span class="warn">Sem PDF</span>'}<div class="meta">${nomeDe(q)?esc(nomeDe(q))+' · ':''}${fts(x.atualizado_em||x.criado_em)}</div></td></tr>`;}).join('')}</table></div>`:'<div class="meta">Nenhuma etiqueta vinculada ainda.</div>'}</div>`;}
+function ligarEtqRem(r){const es=etqRem(r.id),ach=id=>es.find(x=>x.id===+id),M=$('modal');
+  if($('er_edit'))$('er_edit').onclick=()=>modalEtqRemessa(r.id);
+  if($('er_lote'))$('er_lote').onclick=()=>imprimirEtqs(es).catch(x=>toast(msgErro(x)));
+  M.querySelectorAll('[data-erv]').forEach(b=>b.onclick=()=>verEtq(ach(b.dataset.erv)));
+  M.querySelectorAll('[data-erb]').forEach(b=>b.onclick=()=>baixarEtqArquivo(ach(b.dataset.erb)));
+  M.querySelectorAll('[data-eri]').forEach(b=>b.onclick=()=>imprimirEtqs([ach(b.dataset.eri)]).catch(x=>toast(msgErro(x))));}
+
+function modalEtqRemessa(rid){
+  const r=D.remessas.find(x=>x.id===rid);if(!r)return;
+  if(!podeFoto()){toast('Seu acesso não permite vincular etiquetas.');return;}
+  const ps=prodsRem(r),todas=[...(D.remEtq||[]),...(D.preparos||[]).flatMap(p=>p.envio_etiquetas||[])].sort((a,b)=>b.id-a.id);
+  const ult=(pid,pl,ct)=>{const e=todas.find(e=>e.produto_id===pid&&e.plataforma===pl&&(!ct||!e.conta||e.conta===ct)&&e.sku);return e?e.sku:'';};
+  const ultConta=lerPref('tibiis_etq_conta',CONTAS[0]);
+  const st={itens:ps.map(x=>({pid:x.pid,qtd:x.qtd,etqs:etqRem(rid).filter(e=>e.produto_id===x.pid).sort((a,b)=>a.id-b.id).map(e=>({...e}))})),rm:[],rmArqs:[],sujo:false};
+  st.itens.forEach(it=>{if(!it.etqs.length)it.etqs.push({plataforma:CANAIS[0],conta:ultConta,sku:ult(it.pid,CANAIS[0],ultConta),qtd:it.qtd});});
+  abrir(`<h2>Etiquetas da remessa #${r.id}</h2>
+  <div class="sub">Para cada produto, informe a plataforma, a conta, o SKU e a quantidade, e anexe a etiqueta original em PDF. Se o mesmo produto vai para contas ou SKUs diferentes, use “+ Outra conta / SKU”.</div>
+  <div id="er_lista"></div><div class="total" id="er_tot"></div><div class="erro"></div>
+  <div class="rodape"><button id="cx">Voltar</button><button id="er_imp">🖨 Imprimir etiquetas</button><button class="primary" id="er_sal">Salvar etiquetas</button></div>`,true);
+  const M=$('modal');
+  const quem=x=>x.criado_em?`<span class="meta">${nomeDe(x.atualizado_por||x.criado_por)?esc(nomeDe(x.atualizado_por||x.criado_por))+' · ':''}${fts(x.atualizado_em||x.criado_em)}</span>`:'<span class="meta">ainda não salvo</span>';
+  const linha=(i,e,j)=>`<tr data-et="${i}:${j}"><td><select data-ef="plataforma" style="width:auto">${PLATAFORMAS.map(x=>`<option ${x===e.plataforma?'selected':''}>${x}</option>`).join('')}</select></td>
+    <td><select data-ef="conta" style="width:auto">${CONTAS.map(x=>`<option ${x===e.conta?'selected':''}>${x}</option>`).join('')}</select></td>
+    <td><input data-ef="sku" value="${esc(e.sku||'')}" placeholder="SKU na plataforma" style="min-width:120px"></td>
+    <td class="n"><input data-ef="qtd" inputmode="numeric" value="${e.qtd||''}" style="width:70px;text-align:right"></td>
+    <td style="white-space:normal">${e.file?`📄 ${esc(e.file.name)} <span class="meta">(sobe ao salvar)</span>`:e.caminho?`📄 ${esc(e.nome||'etiqueta.pdf')}`:'<span class="warn">⚠ Sem etiqueta PDF</span>'}
+      <div style="margin-top:4px;display:flex;gap:4px;flex-wrap:wrap">${e.caminho&&!e.file?'<button class="small" data-ea="ver">Ver</button><button class="small" data-ea="baixar">Baixar</button><button class="small" data-ea="imprimir">Imprimir</button>':''}<button class="small${e.caminho||e.file?'':' primary'}" data-ea="anexar">${e.caminho||e.file?'Substituir':'📎 Anexar PDF'}</button><button class="small" data-ea="remover">Remover</button></div>
+      <div>${quem(e)}</div></td></tr>`;
+  const tot=()=>{const pd=st.itens.filter(x=>!statusEtqProd(x.qtd,x.etqs).ok).length;
+    $('er_tot').innerHTML=pd?`<span class="warn">⚠ ${pd} de ${st.itens.length} produto(s) com etiqueta pendente</span>`:'<span class="ok">✓ Todas as etiquetas vinculadas</span>';};
+  const atualizaSt=i=>{const s=statusEtqProd(st.itens[i].qtd,st.itens[i].etqs),d=M.querySelector(`[data-ist="${i}"]`);
+    if(d){d.className=s.ok?'ok':'warn';d.textContent=(s.ok?'✓ ':'⚠ ')+s.t;d.closest('[data-it]').style.borderLeft='4px solid '+(s.ok?'#22c55e':'#f59e0b');}tot();};
+  const desenhar=()=>{$('er_lista').innerHTML=st.itens.map((it,i)=>{const p=produto(it.pid),s=statusEtqProd(it.qtd,it.etqs);
+      return `<div class="item" data-it="${i}" style="border-left:4px solid ${s.ok?'#22c55e':'#f59e0b'}"><div class="pinfo">${foto(p,1)}<div><b>${esc(p.nome)}</b><div class="meta">Código de barras ${esc(p.sku||'—')} · Enviado nesta remessa <b>${un(it.qtd)}</b> un.</div></div></div>
+      <div data-ist="${i}" class="${s.ok?'ok':'warn'}" style="margin:6px 0">${s.ok?'✓ ':'⚠ '}${esc(s.t)}</div>
+      <div class="scroll"><table class="planilha"><tr><th>Plataforma</th><th>Conta</th><th>SKU</th><th class="n">Qtd</th><th>Etiqueta PDF</th></tr>${it.etqs.map((e,j)=>linha(i,e,j)).join('')}</table></div>
+      <button class="small" data-iadd="${i}" style="margin-top:6px">+ Outra conta / SKU</button></div>`;}).join('');ligar();tot();};
+  const ligar=()=>{
+    M.querySelectorAll('[data-iadd]').forEach(b=>b.onclick=()=>{const it=st.itens[+b.dataset.iadd],resto=Math.max(0,it.qtd-it.etqs.reduce((s,e)=>s+(e.qtd||0),0));
+      it.etqs.push({plataforma:CANAIS[0],conta:ultConta,sku:'',qtd:resto});st.sujo=true;desenhar();});
+    M.querySelectorAll('[data-et]').forEach(tr=>{const [i,j]=tr.dataset.et.split(':').map(Number),it=st.itens[i],e=it.etqs[j];
+      tr.querySelectorAll('[data-ef]').forEach(f=>{f[f.tagName==='SELECT'?'onchange':'oninput']=()=>{const k=f.dataset.ef;e[k]=k==='qtd'?num(f.value):f.value;
+        if((k==='plataforma'||k==='conta')&&!String(e.sku||'').trim()){const s=ult(it.pid,e.plataforma,e.conta);if(s){e.sku=s;tr.querySelector('[data-ef="sku"]').value=s;}}
+        st.sujo=true;atualizaSt(i);};});
+      tr.querySelectorAll('[data-ea]').forEach(b=>b.onclick=()=>{const a=b.dataset.ea;
+        if(a==='ver')verEtq(e);else if(a==='baixar')baixarEtqArquivo(e);else if(a==='imprimir')imprimirEtqs([e]).catch(x=>toast(msgErro(x)));
+        else if(a==='anexar'){const inp=document.createElement('input');inp.type='file';inp.accept='application/pdf';
+          inp.onchange=()=>{const f=inp.files[0];if(!f)return;if(!/pdf$/i.test(f.type||f.name)){toast('Anexe a etiqueta original em PDF.');return;}if(f.size>20*1024*1024){toast('O PDF passa de 20 MB.');return;}
+            e.file=f;st.sujo=true;desenhar();};inp.click();}
+        else if(a==='remover'){it.etqs.splice(j,1);if(e.id)st.rm.push(e.id);if(e.caminho)st.rmArqs.push(e.caminho);st.sujo=true;desenhar();}});});};
+  desenhar();
+  const validar=()=>{for(const it of st.itens){const p=produto(it.pid),vis=new Set();
+      for(const e of it.etqs){if(!e.qtd)return 'Informe a quantidade de cada etiqueta de '+p.nome+'.';
+        const k=e.plataforma+'|'+e.conta+'|'+String(e.sku||'').trim().toLowerCase();if(vis.has(k))return String(e.sku||'').trim()?'O SKU '+e.sku+' ('+e.conta+') está repetido em '+p.nome+'.':'Informe o SKU de cada etiqueta de '+p.nome+'.';vis.add(k);}}return '';};
+  const salvar=async()=>{const er=validar();if(er)throw new Error(er);
+    if(st.rm.length){const {error}=await sb.from('remessa_etiquetas').delete().in('id',st.rm);if(error)throw error;st.rm=[];}
+    let n=0;
+    for(const it of st.itens)for(const e of it.etqs){
+      const vazio=!e.id&&!e.file&&!String(e.sku||'').trim();if(vazio)continue;
+      const row={plataforma:e.plataforma,conta:e.conta,sku:String(e.sku||'').trim(),qtd:e.qtd};let antigo=null;
+      if(e.file){const caminho='rem'+rid+'/p'+it.pid+'/'+Date.now()+'-'+Math.random().toString(36).slice(2,7)+'.pdf';
+        const {error}=await sb.storage.from('etiquetas').upload(caminho,e.file,{contentType:'application/pdf',upsert:false});if(error)throw error;
+        antigo=e.caminho||null;Object.assign(row,{caminho,nome:e.file.name.slice(0,150),tamanho:e.file.size});}
+      const q=e.id?sb.from('remessa_etiquetas').update(row).eq('id',e.id):sb.from('remessa_etiquetas').insert({...row,remessa_id:rid,produto_id:it.pid});
+      const {data,error}=await q.select('*').single();
+      if(error){if(row.caminho)sb.storage.from('etiquetas').remove([row.caminho]).then(()=>{},()=>{});throw error;}
+      if(e.file){n++;if(antigo)st.rmArqs.push(antigo);}delete e.file;Object.assign(e,data);gravarPref('tibiis_etq_conta',e.conta);}
+    if(st.rmArqs.length){sb.storage.from('etiquetas').remove(st.rmArqs).then(()=>{},()=>{});st.rmArqs=[];}
+    log('acao','Vinculou etiquetas na remessa #'+rid+(n?' ('+n+' PDF)':''));st.sujo=false;};
+  $('cx').onclick=()=>{if(st.sujo&&!window.confirm('Há alterações não salvas nas etiquetas. Sair mesmo assim?'))return;modalDetalhe(rid);};
+  $('er_sal').onclick=()=>rodar($('er_sal'),async()=>{await salvar();await carregar();const r2=D.remessas.find(x=>x.id===rid);
+    toast(r2&&pendEtqRem(r2)?'Etiquetas salvas. Ainda há produto(s) pendente(s).':'Etiquetas salvas — remessa completa.');modalDetalhe(rid);});
+  $('er_imp').onclick=()=>{const l=st.itens.flatMap(x=>x.etqs).filter(e=>e.caminho&&!e.file);
+    if(!l.length){toast(st.itens.some(x=>x.etqs.some(e=>e.file))?'Salve antes de imprimir as etiquetas novas.':'Nenhuma etiqueta anexada ainda.');return;}imprimirEtqs(l).catch(x=>toast(msgErro(x)));};
 }
 
 function modalChegada(rid){
@@ -1812,6 +1926,7 @@ $('app').addEventListener('click',async e=>{
   if(a==='entrada')modalEntrada();
   if(a==='remessa')modalRemessa();
   if(a==='novoenvio')modalNovoEnvio();
+  if(a==='avisosetq'&&('Notification' in window))Notification.requestPermission().then(p=>{toast(p==='granted'?'Avisos ativados neste computador.':'Avisos não autorizados no navegador.');render();});
   if(a==='novanota')modalNovaNota();
   if(a==='entradanf')modalEntradaNF();
   if(a==='planilha')baixarPlanilha();
