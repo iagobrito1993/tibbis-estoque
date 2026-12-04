@@ -228,6 +228,8 @@ function podeSP(){return perfil&&['admin','sp'].includes(perfil.papel);}
 function podeRemessa(){return perfil&&['admin','cuiaba','sp'].includes(perfil.papel);}
 function verEstoqueCuiaba(){return verCusto()||podeRemessa();}
 function ehAdmin(){return perfil&&perfil.papel==='admin';}
+function ehMaster(){return ehAdmin()&&perfil.master===true;}
+function nomePapel(p){return p&&p.papel==='admin'&&p.master?'Administrador master':(PAPEIS[p&&p.papel]||'');}
 function podeFoto(){return perfil&&['admin','cuiaba','sp'].includes(perfil.papel);}
 function foto(p,peq){return `<div class="foto${peq?' p':''}">${p&&p.foto_url?`<img src="${esc(p.foto_url)}" alt="" loading="lazy">`:'📷'}</div>`;}
 async function reduzirImagem(file,max=1200){
@@ -253,8 +255,8 @@ async function enviarFoto(pid,file){
 }
 function apagarFotoAntiga(u){try{const m=String(u||'').match(/\/object\/public\/produtos\/(.+)$/);if(m)sb.storage.from('produtos').remove([decodeURIComponent(m[1])]).then(()=>{},()=>{});}catch(e){}}
 function ampliar(u){const d=document.createElement('div');d.className='lb';d.innerHTML=`<img src="${esc(u)}" alt="">`;d.onclick=()=>d.remove();document.body.appendChild(d);}
-const NOME_OCULTO=['e16d7a8e-f1fd-473b-9da2-ffaeadf7137b']; // Bruno (SP): nome visível só para o administrador
-function nomeDe(uid){if(NOME_OCULTO.includes(uid)&&!ehAdmin()&&!(sessao&&sessao.user.id===uid))return '';const p=D.perfis.find(x=>x.user_id===uid);return p?(p.nome||p.email):'';}
+const NOME_OCULTO=['e16d7a8e-f1fd-473b-9da2-ffaeadf7137b']; // Bruno (SP): nome visível só para o administrador master
+function nomeDe(uid){if(NOME_OCULTO.includes(uid)&&!ehMaster()&&!(sessao&&sessao.user.id===uid))return '';const p=D.perfis.find(x=>x.user_id===uid);return p?(p.nome||p.email):'';}
 function produto(id){return D.produtos.find(p=>p.id===id)||{nome:'(produto)',sku:''};}
 function msgErro(e){const m=(e&&(e.message||e.error_description))||'Erro inesperado.';
   if(/Invalid login/i.test(m))return 'E-mail ou senha incorretos.';
@@ -353,10 +355,10 @@ async function carregar(){
       reqs.push(sb.from('nota_anexos').select('*').order('id').limit(5000));
       reqs.push(sb.from('nf_vinculos').select('*').limit(5000));}
     if(!verCusto()&&podeRemessa())reqs[0]=Promise.all([sb.from('produtos').select('id,nome,sku,foto_url').order('nome'),sb.rpc('estoque_cuiaba')]).then(([a,b])=>{if(a.error||b.error)return a.error?a:b;const m={};(b.data||[]).forEach(x=>m[x.produto_id]=x.qtd_cuiaba);return {data:a.data.map(p=>({...p,produtos_custo:p.id in m?[{qtd_cuiaba:m[p.id],custo_medio:null}]:[]}))};});
-    const pa=ehAdmin()?sb.from('acessos').select('*').order('id',{ascending:false}).limit(800):null;
+    const pa=ehMaster()?sb.from('acessos').select('*').order('id',{ascending:false}).limit(800):null;
     const r=await Promise.all(reqs);
     const e=r.find(x=>x.error);if(e)throw e.error;
-    D.produtos=r[0].data;D.remessas=r[1].data;D.perfis=ehAdmin()?r[2].data:(r[2].data||[]).filter(p=>!NOME_OCULTO.includes(p.user_id)||p.user_id===sessao.user.id);D.entradas=r[3]?r[3].data:[];D.notas=r[4]?r[4].data:[];D.boletos=r[5]?r[5].data:[];D.anexosNota=r[6]?r[6].data:[];D.vinculos=r[7]?r[7].data:[];
+    D.produtos=r[0].data;D.remessas=r[1].data;D.perfis=ehMaster()?r[2].data:(r[2].data||[]).filter(p=>!NOME_OCULTO.includes(p.user_id)||p.user_id===sessao.user.id);D.entradas=r[3]?r[3].data:[];D.notas=r[4]?r[4].data:[];D.boletos=r[5]?r[5].data:[];D.anexosNota=r[6]?r[6].data:[];D.vinculos=r[7]?r[7].data:[];
     if(pa){const x=await pa;D.acessos=x.data||[];}
     const ev=await sb.from('envios_sp').select('*, envio_anexos(id,nome,caminho,tamanho,criado_por,criado_em), encaminhamentos(id,qtd,item_id,produto_id,obs)').order('id',{ascending:false}).limit(2000);
     D.envios=ev.error?[]:(ev.data||[]);D.enviosOk=!ev.error;
@@ -378,7 +380,7 @@ function abasDoPapel(){
   if(verEstoqueCuiaba())a.push(['cuiaba','Estoque Cuiabá']);
   a.push(['remessas','Remessas']);a.push(['sp','Estoque SP']);
   if(verCusto()){a.push(['entradas','Entradas']);a.push(['notas','Notas e boletos']);}
-  if(ehAdmin()){a.push(['usuarios','Usuários']);a.push(['acessos','Acessos']);a.push(['whatsapp','WhatsApp']);}
+  if(ehAdmin()){a.push(['usuarios','Usuários']);if(ehMaster())a.push(['acessos','Acessos']);a.push(['whatsapp','WhatsApp']);}
   return a;
 }
 function render(){
@@ -387,7 +389,7 @@ function render(){
   const conteudo={coleta:abaColeta,cuiaba:abaCuiaba,remessas:abaRemessas,sp:abaSP,entradas:abaEntradas,notas:abaNotas,usuarios:abaUsuarios,acessos:abaAcessos,whatsapp:abaWhats}[aba]();
   const ativo=document.activeElement&&document.activeElement.id==='busca';const pos=ativo?document.activeElement.selectionStart:0;
   $('app').innerHTML=`<div class="topo"><div class="wrap"><div class="marca"><img src="tibiismania-logo.jpg" alt="Tibii's"><div>Tibiis Estoque<small>Cuiabá → Carvalima / Gollog → SP → Full</small></div></div>
-    <div class="quem"><span>${esc(perfil.nome||perfil.email)}</span><span class="badge b-pap">${PAPEIS[perfil.papel]}</span>
+    <div class="quem"><span>${esc(perfil.nome||perfil.email)}</span><span class="badge b-pap">${nomePapel(perfil)}</span>
     <button class="small" data-act="atualizar">Atualizar</button><button class="small" data-act="sair">Sair</button></div></div></div>
     <div class="wrap"><nav class="abas">${abas.map(([k,l])=>`<button class="${aba===k?'on':''}" data-aba="${k}">${l}</button>`).join('')}</nav>${conteudo}</div>`;
   if(ativo){const b=$('busca');if(b){b.focus();b.setSelectionRange(pos,pos);}}
@@ -1056,10 +1058,10 @@ function abaUsuarios(){
   return `<div class="total" style="margin-top:10px">Para dar acesso a alguém: peça para a pessoa abrir este site e tocar em <b>Criar conta</b>. Depois ela aparece aqui e você escolhe o acesso. Sócios pré-aprovados já entram liberados.</div>
   <div class="lista">${D.perfis.map(p=>`<div class="card"><div><div class="t">${esc(p.nome||'')}</div><div class="meta">${esc(p.email||'')}</div>
     ${p.papel?'':'<div class="warn">Aguardando liberação</div>'}</div>
-    <div><select data-papel="${p.user_id}" style="min-width:150px">
+    <div>${p.master?'<span class="badge b-pap">Administrador master</span>':`<select data-papel="${p.user_id}" style="min-width:150px">
       <option value="">Sem acesso</option>${Object.entries(PAPEIS).map(([k,l])=>`<option value="${k}" ${p.papel===k?'selected':''}>${l}</option>`).join('')}
-    </select></div></div>`).join('')}</div>
-  <div class="meta" style="margin-top:10px"><b>Administrador:</b> vê e faz tudo. <b>Coleta aérea:</b> vê só as coletas das remessas Gollog, bipa as caixas-mãe e registra observação e fotos. Não vê custo. <b>Cuiabá:</b> entradas, custo médio, remessas e fotos dos produtos. <b>São Paulo:</b> vê as remessas e as quantidades, confirma a chegada, encaminha e anexa fotos. Não vê custo, frete nem NF. <b>Sócio:</b> vê tudo, não altera nada.</div>`;
+    </select>`}</div></div>`).join('')}</div>
+  <div class="meta" style="margin-top:10px"><b>Administrador master:</b> vê e faz tudo, inclusive a aba Acessos (quem entrou, quando e o que fez). <b>Administrador:</b> faz tudo, mas não vê a aba Acessos. <b>Coleta aérea:</b> vê só as coletas das remessas Gollog, bipa as caixas-mãe e registra observação e fotos. Não vê custo. <b>Cuiabá:</b> entradas, custo médio, remessas e fotos dos produtos. <b>São Paulo:</b> vê as remessas e as quantidades, confirma a chegada, encaminha e anexa fotos. Não vê custo, frete nem NF. <b>Sócio:</b> vê tudo, não altera nada.</div>`;
 }
 
 let filtroAc='';
